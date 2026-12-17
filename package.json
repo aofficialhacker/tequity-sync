@@ -1,0 +1,26 @@
+{
+  "name": "tequity-sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Two-way sync of customers and contacts between Salesforce (faked) and the Tequity portal (Postgres via PGlite).",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "demo": "tsx scripts/demo.ts",
+    "test": "node --import tsx --test test/order.test.ts test/applyChange.test.ts test/threeWay.test.ts test/pacer.test.ts",
+    "typecheck": "tsc --noEmit",
+    "service": "tsx src/service.ts",
+    "fake-sf": "tsx src/fake-salesforce/server.ts",
+    "replay-quarantine": "tsx scripts/replayQuarantine.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "tsx": "4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3"
+  }
+}
