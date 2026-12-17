@@ -42,3 +42,109 @@ Each line gives the assumption I built on, the question I would put to the clien
 - **Failed portal edits.**
   - Who is told, and how, when Salesforce rejects a portal edit for a validation rule (quarantine, R10)?
   - Default: a metric plus a list for operations to replay.
+
+---
+
+## 2. The systems, who calls whom, the network boundary, and each interface
+
+```
+ Sales user                                   Finance / customer-success user
+     | uses                                               | uses
+     v                                                    v
+ Salesforce CRM  (their app, their DB)         Tequity portal API  (POST/PATCH /portal/...)
+     |                                                    |
+     |  (A) webhook, HTTPS POST, HMAC-signed              |  same process
+     +----------------------------------------->  webhook endpoint ----+
+     |                                                                 |  writes
+     |  (C) change feed read, HTTPS GET  (catch-up only)               v
+     <-----------------------------------------+  sync worker <--> Postgres
+     |                                            |                (field_state, field_history,
+     |  (B) record API, HTTPS PATCH (upsert/update)|                 outbox, processed_events,
+     <-----------------------------------------+  |                 sync_state)
+     |          paced at 80 req/s (cap 100)        |
+                       ===== public internet, HTTPS only =====
+```
+
+**One service, two roles.** The webhook endpoint and the sync worker run in one Node process (`src/service.ts`), because one process is simplest to run and restart.
+- They never call each other in memory. **The only thing that crosses between them is Postgres rows:**
+  - the endpoint and the portal API write `field_state`, `field_history` and `outbox`;
+  - the worker reads `outbox` and `field_state`.
+- So they can be split into two deployments later without changing a rule.
+- The worker is the only component that calls Salesforce, which makes it the one place that enforces the cap.
+
+**Interface on the Salesforce side (inbound to us).**
+- `POST /webhooks/salesforce`. The body is the sample payload plus `changeId` and `changeType` (A13).
+- `X-Signature` is checked first (`src/inbound/signature.ts`).
+- Replies:
+  - `200`: accepted, also for a duplicate, so Salesforce stops retrying;
+  - `401`: bad signature;
+  - `400`: unknown object or field;
+  - `500` / `503`: we could not store it, so Salesforce should retry.
+- **The webhook is acknowledged only after the change is committed to Postgres.**
+
+**Interface on the Salesforce side (outbound from us; it counts against the cap).**
+- `PATCH /sobjects/{type}/Portal_Id__c/{portalUuid}`: upsert a portal-created record (A9).
+- `PATCH /sobjects/{type}/{sfId}` with `If-Unmodified-Since`: update (A10).
+- `GET /sobjects/{type}/{sfId}`: re-read, only after a 412 that the feed cannot explain.
+- `GET /changes?after={replayId}&limit=1000`: the change feed (A3).
+- We authenticate as one **integration user** (`integration@tequity.portal`). Every write we make comes back on webhooks with that `changedBy`.
+
+**Interface on the portal side.**
+- `POST /portal/records`: create.
+- `PATCH /portal/records/{recordKey}`: edit, the brief's "sample portal edit".
+- `GET /portal/records/{recordKey}`: current values plus history.
+- `GET /metrics`.
+- The portal API is our own backend, so it reads the actor from the session. The demo passes `editedBy` in the body, as in the sample.
+
+**Field mapping.** The names are the same on both sides for this exercise (`src/core/fields.ts`):
+- Customer (Salesforce Account): `name`, `status`, `owner`.
+- Contact: `fullName`, `phone`, `email`, `city`, `owner`, `customerId`.
+- `customerId` holds the **customer's Salesforce id** on the wire. In Postgres it holds the customer's `record_key`, translated at the edge.
+
+---
+
+## 3. The subproblems, in the order I would build them
+
+Riskiest first. Each later step depends on the earlier ones being right, and the risky ones are where data gets lost silently.
+
+1. **Per-field "current value" plus history (R1, R2, R6).**
+   - Every other rule (duplicates, order, loops, outage) is a call into this one function.
+   - If it is wrong, edits disappear without an error.
+   - So it is built and unit-tested first, before any network code: `src/core/applyChange.ts`, `test/applyChange.test.ts`.
+2. **Convergence of the two copies (R9).**
+   - The quiet failure mode of two-way sync is each side ending on a *different* winner: a queued portal value sent after Salesforce already moved on.
+   - Decided early because it shapes the outbox: we store "this record needs syncing", **not** "send this value".
+3. **Inbound idempotency and order (R3, R4).**
+   - Duplicates, redelivery under a new id, out-of-order events, and an update before its create.
+   - They need nothing beyond step 1, plus a unique key.
+4. **Loop stop (R7).** It needs steps 1 and 2: an echo is recognised by comparing values with what we sent.
+5. **A durable outbox with leases and retries (R10).** Pending work must survive a crash. Each failure class (429, 5xx, timeout, 412, 400) needs a defined outcome.
+6. **Outage recovery (R8, section 10).** Feed replay from a checkpoint, and the three-way compare for snapshot reads.
+7. **Rate control and capacity (R11).** It is low risk to build, but the numbers must close: the 30 s budget and the 6-hour drain.
+8. **Security and observability (R12, section 11).**
+
+**Components appear only when a subproblem needs one:**
+- the worker comes with step 2/5;
+- the pacer with step 7;
+- the feed reader with step 6;
+- nothing else.
+
+---
+
+## 4. The data we store
+
+Postgres. The schema is `src/db/schema.sql`; the demo runs it on PGlite, which is Postgres compiled to WASM, so the same SQL runs on a Postgres server.
+
+| Table | One row per | Key columns | Why |
+|---|---|---|---|
+| `records` | customer or contact | `record_key` (our uuid, also `Portal_Id__c`), `object_type`, `sf_id` (unique, null until Salesforce knows it), `sf_modstamp` (latest Salesforce change time we know), `is_placeholder` | Maps ids across both systems. `sf_modstamp` feeds `If-Unmodified-Since`. |
+| `field_state` | (record, field) | **current:** `value`, `cur_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_source`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. **Last sent:** `sent_value`, `sent_at`. | The current value, and why it won. What Salesforce holds, used for the three-way compare and convergence. What we last sent, used for echo detection. |
+| `field_history` | received edit × field | `value`, `actor`, `source`, `occurred_at`, `received_at`, `event_key`, `change_id`, `outcome` (`applied` / `superseded` / `echo`), `approx_time`. Unique key on (`source`, `change_id`, `field`). | Append-only. "Who changed the phone, who changed the city" is a query. Losers are kept. |
+| `processed_events` | webhook `eventId` | `event_id` PK, `received_at` | Fast duplicate check. Pruned after 7 days (longer than Salesforce's retry window). The unique key in `field_history` is the permanent guard. |
+| `outbox` | record that needs a Salesforce write | `status` (`pending` / `leased` / `acked` / `quarantined`), `attempts`, `next_attempt_at`, `lease_until`, `attempt_id`, `sent_fields`, `last_error`. Partial unique index: **at most one open row per record**. | The durable "work to do". It survives restarts. One open row per record gives coalescing and one in-flight call per record. |
+| `sync_state` | key | `feed_replay_id` | The change-feed checkpoint, committed with each page. |
+
+**Size at 5M records.**
+- `field_state` holds about 5M × 4.5 average fields ≈ 23M rows, or about 3–4 GB with indexes.
+- `field_history` grows with edits: 15 edits/s at peak is about 1.3M rows a day at most, so it is partitioned by month.
+- `outbox` holds only open work: during the outage peak that is 216k rows; normally a few hundred.
