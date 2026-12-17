@@ -148,3 +148,262 @@ Postgres. The schema is `src/db/schema.sql`; the demo runs it on PGlite, which i
 - `field_state` holds about 5M × 4.5 average fields ≈ 23M rows, or about 3–4 GB with indexes.
 - `field_history` grows with edits: 15 edits/s at peak is about 1.3M rows a day at most, so it is partitioned by month.
 - `outbox` holds only open work: during the outage peak that is 216k rows; normally a few hundred.
+
+---
+
+## 5. The inbound path: webhook to our database
+
+Code: `src/inbound/webhook.ts`, which calls `applySalesforceChange` in `src/core/applyChange.ts`.
+
+1. **Verify the signature** over the raw bytes. Return 401 on mismatch, before any parsing (R12).
+2. **Parse and validate.** `objectType` must be Customer or Contact. The fields must be in the allow-list for that object (`src/core/fields.ts`). `occurredAt` must be a valid time. Return 400 otherwise.
+3. **Open one transaction:**
+   1. Run `INSERT INTO processed_events(event_id) ON CONFLICT DO NOTHING`. If no row was inserted, this is a **duplicate**: commit and return 200 (R3).
+   2. Find the record by `sf_id`. If it is unknown, create a **placeholder** record (R4). For a Contact, translate `customerId` (a Salesforce id) into the customer's `record_key`, creating a customer placeholder if needed.
+   3. Process each field in `changedFields`:
+      - **Echo check (R7):** `changedBy` is the integration user **and** the value equals `field_state.sent_value`. Then it is an echo: move the Salesforce baseline forward, write a history row with outcome `echo`, and leave the current value as it is.
+      - **Otherwise:** call `applySalesforceChange`, which writes history and applies the change only if R1 says it wins.
+   4. Raise `records.sf_modstamp` to `occurredAt` if that is later.
+   5. **Convergence check (R9):** for every field of the record whose current value differs from the Salesforce baseline, make sure an open outbox row exists.
+4. Commit, then return 200.
+
+Nothing reaches the network until the commit. A crash before the commit means Salesforce gets no 200 and redelivers.
+
+## 6. The outbound path: portal edit to the Salesforce API
+
+Code: `src/portal/portalApi.ts`, `src/outbound/worker.ts`, `src/outbound/pacer.ts`, `src/outbound/salesforceClient.ts`.
+
+**The save, in one transaction:**
+1. Lock the record row with `SELECT … FOR UPDATE`.
+2. Read the version time with `date_trunc('milliseconds', clock_timestamp())`. That is the database clock, after the lock (A5). The event key is `portal:<uuid>`.
+3. For each field:
+   - write a history row;
+   - apply R1; normally the portal edit is the newest and wins;
+   - if the current value now differs from the Salesforce baseline, run `INSERT INTO outbox … ON CONFLICT (record_key) WHERE status IN ('pending','leased') DO NOTHING`.
+4. Commit, then return 200 to the portal user.
+
+The edit is now safe on disk, even if Salesforce is down.
+
+**The worker loop** (concurrency N; 32 in production, 4 in the demo):
+1. **Recover:** rows still `leased` after `lease_until` go back to `pending`.
+2. **Claim:** run `UPDATE outbox SET status='leased', lease_until=now()+30s, attempt_id=… WHERE id = (SELECT id … WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`.
+3. **Plan, which is the recheck (R9):** read `field_state` and work out the fields whose **current** value differs from the Salesforce baseline.
+   - If there are none, mark the row `acked` with no call. Another path already converged it.
+   - If this is a Contact whose customer has no `sf_id` yet, defer it for 1 s; the customer's own row goes first.
+   - Write `sent_value` for the planned fields **before** the call, so an echo that arrives before our response is still recognised.
+4. **Wait for the pacer** (R11). Then send:
+   - an upsert by `Portal_Id__c` if `sf_id` is null;
+   - otherwise a PATCH with `If-Unmodified-Since: records.sf_modstamp`.
+5. **Handle the outcome**, each in one transaction (R10):
+
+| Response | What we do |
+|---|---|
+| 2xx | Store `sf_id`. Set the baseline to the values sent, at the returned modified time. Raise `sf_modstamp`. Re-plan: if a field still differs (a newer portal edit came in during the call), set the row back to `pending`; otherwise mark it `acked`. |
+| 412 | Salesforce changed the record after the last version we know. Replay the change feed (R8), which brings in the missing Salesforce edits with their real times. If that did not move `sf_modstamp`, re-read the record and run the three-way compare. Then retry at once; this is not counted as a failure. |
+| 429 | Pause **all** outbound calls for `Retry-After` (the pacer is global). Set the row back to `pending`. Nothing is dropped. |
+| 5xx, timeout, network error | Back to `pending` with exponential backoff (1 s, 2 s, 4 s … up to 60 s, with ±20% jitter). A timeout after sending is "unknown". The retry is safe because an upsert by external id and a conditional PATCH can both be repeated. |
+| 400 / 404 (validation, deleted) | Mark the row `quarantined` and keep `last_error`. Counted in metrics. `npm run replay-quarantine` puts the rows back to `pending` after a fix. |
+
+The table above is **R10**, the outbox state machine: `pending → leased → acked | quarantined`, and an expired lease returns the row to `pending`.
+
+**No database lock is held during the HTTPS call.**
+
+**R11: the pacer** (`src/outbound/pacer.ts`).
+- **One budget for every call we make to Salesforce:** creates, updates, retries, re-reads and feed pages.
+- **It spaces calls evenly instead of letting them burst.** Each call waits until `1000 / rate × 1.02` ms after the start of the previous one. The 2% covers network jitter compressing the spacing.
+- A token bucket that holds 80 tokens could send 80 at once after an idle moment, plus 80 more as it refills, which is about 160 in one rolling second. **Pacing guarantees that no rolling second ever holds more than `rate` calls.**
+- We run at **80/s against the cap of 100**. The 20% headroom covers clock differences in how Salesforce counts, plus any other client sharing the integration user.
+- A 429 sets a **global** pause until `Retry-After` has passed.
+
+**R12: security** (`src/inbound/signature.ts`).
+- The HMAC is checked in constant time on the raw body, before parsing.
+- Only fields on the allow-list are accepted.
+- Logs redact `phone`, `email` and `fullName` (`src/log.ts`).
+
+**Delivery is at-least-once.** Salesforce may see a repeated PATCH with the same values, which is harmless.
+
+## 7. The rule when both sides change the same record
+
+**R6.** Edits to **different fields** never conflict.
+- Versions are kept per field in `field_state`.
+- In the brief's own story:
+  - the finance user's city and the sales user's phone land in different rows;
+  - both survive;
+  - both have history rows naming their actor.
+
+**R1: same field, which edit is current.**
+- Compare the tuple **`(version_at, source_priority, event_key)`**, element by element. The larger one wins.
+- The field I use for `version_at`:
+  - on a **webhook or feed event:** **`occurredAt`**, the time Salesforce gives the event;
+  - on a **portal save:** the Postgres `clock_timestamp()` taken after the row lock (A5).
+- `source_priority` (portal 2, Salesforce 1) settles exact-millisecond ties (A7).
+- `event_key` (the webhook `eventId`, or `portal:<uuid>`) makes the result deterministic, so a replay or a second worker always picks the same winner.
+- Code: `compareVersion` in `src/core/order.ts`.
+
+**R2: history.**
+- **Every** received edit is written to `field_history`, winners and losers alike, with value, actor, source, `occurred_at`, `received_at` and `outcome`.
+- A losing edit is never dropped; its `outcome` is `superseded`.
+- The history is written before coalescing, so two portal edits that leave as one Salesforce call are still two history rows.
+
+**Two portal users at once (A4).**
+- The row lock serialises the saves.
+- The second save gets the later `clock_timestamp()` and wins.
+- Both are in history.
+- The outbox has one open row per record, so Salesforce receives the winner once.
+
+**What the losing side sees:**
+- A portal user whose value lost sees the winning value on the next load.
+- A Salesforce user whose value lost sees the winning value overwrite theirs by the integration user.
+- That overwrite happens only when the portal value is genuinely newer.
+
+## 8. Duplicates, and an older webhook after a newer one
+
+**R3: duplicates.** These are two guards in the same transaction:
+1. `processed_events(event_id)` catches the same delivery twice. We return 200 and change nothing.
+2. The unique key `field_history(source, change_id, field)` catches the same change redelivered under a **new** `eventId`, and the same change seen once by webhook and again by the change feed.
+   - A conflict here means "already applied".
+   - The field is skipped and no second history row is written.
+
+**R4: older after newer.**
+- An event is applied to a field only if its R1 tuple is greater than the field's current tuple.
+- Otherwise it is written to history as `superseded`, and the current value stays.
+- So the final state does not depend on delivery order, and the history still holds every edit with its real `occurredAt`.
+- Example: phone changes at 11:30:04 (B) and 11:30:09 (C), and C arrives first. B is stored as `superseded`. Current stays C.
+
+**R4: update before create, and contact before customer.**
+- An event for an unknown `recordId` creates a placeholder record (`is_placeholder = true`) holding the fields it carries.
+- The create arrives later and merges field by field through R1. Older create values lose to the newer update values.
+- A contact whose `customerId` is unknown gets a placeholder customer, which is filled in when that customer's events arrive.
+- Metric: the number of placeholders older than 1 hour.
+
+**R5: payload shape.**
+- Built for changed fields only (A2).
+- If the full record arrives, each field is first compared with `sf_value`. An equal value means Salesforce did not change it, so it is skipped. Only real differences go through R1.
+
+## 9. The rule that stops a loop
+
+**R7.**
+1. **Webhooks never produce a Salesforce call directly.** Only the convergence rule (R9) does, and it sends only when our current value **differs** from what Salesforce holds.
+2. **Echo detection, field by field.**
+   - A webhook field is an echo when `changedBy` is the integration user and the value equals `field_state.sent_value`.
+   - For an echo we only move the Salesforce baseline forward and write one history row (`echo`).
+   - The current value and its actor are not touched, so the finance user stays the author of the city.
+3. **Automation.** A field in the same webhook that we did **not** send (for example a flow that sets `owner` when `city` changes) is a real Salesforce change. It goes through R1 like any other (A14).
+
+**Why the loop terminates.**
+- A send happens only when `current ≠ sf_value`. After our write is acknowledged or echoed, `sf_value = current`, so there is nothing left to send.
+- Every further send needs a **new** real edit.
+- In the worst race, Salesforce briefly holds a value that lost. The repair then sends the winner once, its echo matches, and the loop stops. This bounds it to one extra call per genuine conflict.
+- Code: `src/inbound/webhook.ts` (`isEcho`), `planFields` in `src/outbound/worker.ts`.
+
+**R9: convergence.**
+- **Invariant:** if a field's current value differs from its Salesforce baseline (or Salesforce has never seen it), the record has an open outbox row.
+- The worker always sends the **current** winner at send time, never a value captured when the row was queued.
+- So a portal edit that was queued, then beaten by a newer Salesforce edit, is never sent. Its field now equals the baseline (Salesforce's own value), and the plan drops it.
+- This is demo scenario 7.
+
+**R8: three-way compare for snapshot reads** (`src/core/threeWay.ts`).
+- When we only get a snapshot (a re-read after an unexplained 412, or a getUpdated-style catch-up), each snapshot field is compared with `sf_value`, the last value we know Salesforce held:
+  - **equal:** Salesforce did not change this field. Any newer portal value stays, and nothing is written.
+  - **different:** Salesforce changed it. It is applied through R1 with `version_at = LastModifiedDate`, and history is marked `approx_time = true`, because the record's time is an upper bound for that field.
+- This is what stops a stale snapshot from overwriting a portal edit that Salesforce has not received yet.
+
+## 10. The 6-hour outage: what is on disk, how we drain it, and the minutes
+
+**What "unreachable" means here.**
+- Our calls to the Salesforce API fail (connection refused, 503).
+- Webhooks Salesforce tried to send in that window may never arrive (the brief).
+- Sales users keep working in Salesforce.
+
+**On disk (Postgres), so a restart loses nothing:**
+- every portal edit, as `field_state`, `field_history` and an `outbox` row per record;
+- the change-feed checkpoint, in `sync_state.feed_replay_id`;
+- leases expire after 30 s, so rows held by a crashed worker return to `pending`.
+
+**During the outage:**
+- Each claimed row fails and backs off, up to 60 s. That is at most about 1 call a minute per record in flight.
+- The pacer still applies, so failed calls cannot burst. With 4 worker loops that is negligible traffic.
+- A health probe (one call per 10 s) tells us when Salesforce is back.
+
+**When it comes back, in this order (`src/catchup/replay.ts`):**
+1. **Replay the change feed from the checkpoint.** Pages of 1,000 events go through the inbound rules (R3 drops anything a webhook already delivered). The checkpoint is committed in the same transaction as each page. This brings our Salesforce baselines and current values up to date first.
+2. **Drain the outbox** at the paced rate. Each row is re-planned at send time (R9), so portal edits that Salesforce overtook during the outage are not sent.
+
+Replay comes first because draining first would send portal values without knowing what Salesforce changed. It would cause a 412 per conflicting record and more calls.
+
+**The arithmetic** (A1: portal 10 edits/s, Salesforce 5 edits/s, at peak for all 6 hours, which is the worst case):
+
+| Step | Division | Result |
+|---|---|---|
+| Outage length | 6 h × 3,600 s | 21,600 s |
+| Portal edits queued | 21,600 s × 10 edits/s | 216,000 calls (one per edit, before coalescing) |
+| Salesforce edits to recover | 21,600 s × 5 edits/s | 108,000 events |
+| Feed pages | 108,000 ÷ 1,000 per page | 108 API calls (1.35 s of budget at 80/s) |
+| Replay apply time (assumed 1,000 events/s on server Postgres, one transaction per page) | 108,000 ÷ 1,000/s | **108 s** |
+| New portal edits during replay | 108 s × 10/s | 1,080 calls |
+| Outbox to drain | 216,000 + 1,080 | 217,080 calls |
+| Drain capacity | 80/s budget − 10/s new portal edits still arriving | **70 calls/s** |
+| Drain time | 217,080 ÷ 70 | 3,101 s |
+| **Total catch-up** | (108 + 3,101) s ÷ 60 | **≈ 53.5 minutes** |
+
+- **With coalescing:** if 20% of the queued edits hit a record that already has an open outbox row, the drain is 173,880 ÷ 70 = 2,484 s, and the total is (108 + 2,484) ÷ 60 ≈ **43.2 minutes**. The real coalescing rate is unknown until we see data.
+- **Worst-case extra for conflicts during the drain:** Salesforce users make 5 edits/s × 3,101 s ≈ 15,500 edits while we drain. If every one hit a record still waiting in our queue, each costs at most 2 extra calls (a 412 plus a retry; the feed read is shared). That is 31,000 ÷ 70 ≈ 443 s, about 7.4 min, an **upper bound of ≈ 61 minutes**.
+- **What is not counted:** inbound echoes (about 70 webhooks/s during the drain). They arrive at our endpoint and are outside the cap.
+
+## 11. Three numbers to watch, and when to call someone
+
+The service exposes these at `GET /metrics` (`src/service.ts`).
+
+| Number | Normal | Page someone when | Why that value |
+|---|---|---|---|
+| **Age of the oldest `pending` outbox row** | under 2 s | **over 20 s for 2 minutes, while Salesforce is healthy** | The 30 s promise needs about 10 s left for Salesforce's own processing and the webhook back. 20 s is 1,400 calls of backlog at 70/s. Muted during a declared outage; the next row covers that case. |
+| **Outbox depth (pending + leased)** | under 100 | **over 1,400** (more than 20 s of drain at 70/s), or **still growing 15 min after Salesforce recovers** | Above 1,400 the 30 s promise is already broken for the newest edit. Growth after recovery means the drain rate is below the arrival rate, so we would never catch up. |
+| **Salesforce call failure rate (5xx + 429 + timeouts) ÷ calls** | under 0.5% | **over 5% over 5 minutes** | 5% means roughly 1 retry in 20 eats budget. Persistent 429s mean someone else is using our cap, or ours is set wrong. |
+
+**Also tracked, without paging:**
+- inbound webhook lag (`received_at − occurredAt`), p95;
+- the number of quarantined rows;
+- placeholders older than 1 h.
+
+**Why the 30 seconds close while both systems are up** (A1, A15):
+- **Portal → Salesforce:**
+  - load is 10 edits/s against an 80/s budget, which is 12.5% utilisation, so queue wait is about 0;
+  - the worker picks a row within its 100 ms poll;
+  - one call takes about 300 ms;
+  - Little's law: 80/s × 0.3 s = 24 calls in flight at full rate, so production runs 32 worker loops;
+  - typical total is under 1 s;
+  - a burst of up to 1,400 edits still clears in 1,400 ÷ 70 = 20 s.
+- **Salesforce → portal:** webhook delivery (5 s or less, A15) plus our apply (about 10 ms) is under 6 s.
+- **The limit, stated plainly:** if Salesforce throttles us (429) for longer than about 10 s, the 30 s promise cannot hold. The first metric pages us.
+
+## 12. What I am leaving out of this weekend's work
+
+- **Out of scope in the brief:** deletes, Salesforce login screens, a visual UI, a second region, and a load test against real Salesforce. The demo uses the fake CRM in `src/fake-salesforce/`.
+- **The initial load and matching of the existing 5M records.** We assume both copies are already linked by `sf_id`.
+- **Production hardening:**
+  - real CDC client (Pub/Sub API, gRPC);
+  - real OAuth token refresh;
+  - secrets management;
+  - partitioning `field_history`;
+  - pruning `processed_events` (the job is described, not built);
+  - tracing.
+- **Multiple worker processes.** The SQL already uses `FOR UPDATE SKIP LOCKED`, but the demo's PGlite is single-connection, so the demo runs one process with 4 loops. Running more workers needs server Postgres and changes no rule.
+- **Optimistic locking for the portal UI** (A4, a 409 on a stale save).
+- **Field-level validation matching Salesforce's rules.** Those rejections land in quarantine instead.
+
+---
+
+## Rules → code → proof
+
+| Rule | Code | Shown by |
+|---|---|---|
+| R1 order, R6 per field | `src/core/order.ts`, `src/core/applyChange.ts` | `test/applyChange.test.ts`; demo 1, 3 |
+| R2 history | `applyChange.ts`, `field_history` | demo 1 (actors), demo 7 (`superseded` kept) |
+| R3 duplicates | `src/inbound/webhook.ts`, unique key in `schema.sql` | demo 2 |
+| R4 order, placeholders | `applyChange.ts`, `webhook.ts` | demo 3, unit tests |
+| R7 loop stop | `webhook.ts` `isEcho`, worker `planFields` | demo 4 |
+| R8 three-way | `src/core/threeWay.ts` | `test/threeWay.test.ts` |
+| R9 convergence | `src/outbound/worker.ts` | demo 7 |
+| R10 outbox | `worker.ts`, `schema.sql` | demo 5 (restart while Salesforce is down) |
+| R11 pacer | `src/outbound/pacer.ts` | demo 6, `test/pacer.test.ts` |
+| R12 signature | `src/inbound/signature.ts` | demo (unsigned request gets 401) |
