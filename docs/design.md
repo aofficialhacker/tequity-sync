@@ -138,7 +138,8 @@ Postgres. The schema is `src/db/schema.sql`; the demo runs it on PGlite, which i
 | Table | One row per | Key columns | Why |
 |---|---|---|---|
 | `records` | customer or contact | `record_key` (our uuid, also `Portal_Id__c`), `object_type`, `sf_id` (unique, null until Salesforce knows it), `sf_modstamp` (latest Salesforce change time we know), `is_placeholder` | Maps ids across both systems. `sf_modstamp` feeds `If-Unmodified-Since`. |
-| `field_state` | (record, field) | **current:** `value`, `cur_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_source`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. **Last sent:** `sent_value`, `sent_at`. | The current value, and why it won. What Salesforce holds, used for the three-way compare and convergence. What we last sent, used for echo detection. |
+| `field_state` | (record, field) | **current:** `value`, `cur_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_source`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. **Last sent:** `sent_value`, `sent_at` (for operators). | The current value, and why it won. What Salesforce holds, used for the three-way compare and convergence. |
+| `outbound_sends` | value we sent, per field | `record_key`, `field`, `value`, `attempt_id`, `sent_at`. Written **before** the call. Pruned after 7 days. | Echo detection (R7). It keeps **every** sent value, not only the last: two portal edits can leave one after the other, and their echoes can come back in either order. |
 | `field_history` | received edit × field | `value`, `actor`, `source`, `occurred_at`, `received_at`, `event_key`, `change_id`, `outcome` (`applied` / `superseded` / `echo`), `approx_time`. Unique key on (`source`, `change_id`, `field`). | Append-only. "Who changed the phone, who changed the city" is a query. Losers are kept. |
 | `processed_events` | webhook `eventId` | `event_id` PK, `received_at` | Fast duplicate check. Pruned after 7 days (longer than Salesforce's retry window). The unique key in `field_history` is the permanent guard. |
 | `outbox` | record that needs a Salesforce write | `status` (`pending` / `leased` / `acked` / `quarantined`), `attempts`, `next_attempt_at`, `lease_until`, `attempt_id`, `sent_fields`, `last_error`. Partial unique index: **at most one open row per record**. | The durable "work to do". It survives restarts. One open row per record gives coalescing and one in-flight call per record. |
@@ -161,7 +162,7 @@ Code: `src/inbound/webhook.ts`, which calls `applySalesforceChange` in `src/core
    1. Run `INSERT INTO processed_events(event_id) ON CONFLICT DO NOTHING`. If no row was inserted, this is a **duplicate**: commit and return 200 (R3).
    2. Find the record by `sf_id`. If it is unknown, create a **placeholder** record (R4). For a Contact, translate `customerId` (a Salesforce id) into the customer's `record_key`, creating a customer placeholder if needed.
    3. Process each field in `changedFields`:
-      - **Echo check (R7):** `changedBy` is the integration user **and** the value equals `field_state.sent_value`. Then it is an echo: move the Salesforce baseline forward, write a history row with outcome `echo`, and leave the current value as it is.
+      - **Echo check (R7):** `changedBy` is the integration user **and** the value matches a value we sent for that field (`outbound_sends`). Then it is an echo: move the Salesforce baseline forward, write a history row with outcome `echo`, and leave the current value as it is.
       - **Otherwise:** call `applySalesforceChange`, which writes history and applies the change only if R1 says it wins.
    4. Raise `records.sf_modstamp` to `occurredAt` if that is later.
    5. **Convergence check (R9):** for every field of the record whose current value differs from the Salesforce baseline, make sure an open outbox row exists.
@@ -190,7 +191,8 @@ The edit is now safe on disk, even if Salesforce is down.
 3. **Plan, which is the recheck (R9):** read `field_state` and work out the fields whose **current** value differs from the Salesforce baseline.
    - If there are none, mark the row `acked` with no call. Another path already converged it.
    - If this is a Contact whose customer has no `sf_id` yet, defer it for 1 s; the customer's own row goes first.
-   - Write `sent_value` for the planned fields **before** the call, so an echo that arrives before our response is still recognised.
+   - Write the planned values to `outbound_sends` **before** the call, so an echo that arrives before our response is still recognised.
+   - **Our own create can echo back before our call returns the new Salesforce id.** The event carries `Portal_Id__c` (A9), and the inbound path attaches the Salesforce id to our existing record instead of making a placeholder. Without that, the record would be duplicated.
 4. **Wait for the pacer** (R11). Then send:
    - an upsert by `Portal_Id__c` if `sf_id` is null;
    - otherwise a PATCH with `If-Unmodified-Since: records.sf_modstamp`.
@@ -210,7 +212,9 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 
 **R11: the pacer** (`src/outbound/pacer.ts`).
 - **One budget for every call we make to Salesforce:** creates, updates, retries, re-reads and feed pages.
-- **It spaces calls evenly instead of letting them burst.** Each call waits until `1000 / rate × 1.02` ms after the start of the previous one. The 2% covers network jitter compressing the spacing.
+- **It spaces calls evenly instead of letting them burst.** Each call waits until `1000 / rate × 1.02` ms after the **actual** start of the previous one. The 2% covers network jitter compressing the spacing.
+  - My first version handed out slots in advance from the *planned* times. When the event loop ran late, every overdue caller fired at once.
+  - The unit test caught this under parallel load. Callers now queue, and the spacing is measured from real release times.
 - A token bucket that holds 80 tokens could send 80 at once after an idle moment, plus 80 more as it refills, which is about 160 in one rolling second. **Pacing guarantees that no rolling second ever holds more than `rate` calls.**
 - We run at **80/s against the cap of 100**. The 20% headroom covers clock differences in how Salesforce counts, plus any other client sharing the integration user.
 - A 429 sets a **global** pause until `Retry-After` has passed.
@@ -285,7 +289,12 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 **R7.**
 1. **Webhooks never produce a Salesforce call directly.** Only the convergence rule (R9) does, and it sends only when our current value **differs** from what Salesforce holds.
 2. **Echo detection, field by field.**
-   - A webhook field is an echo when `changedBy` is the integration user and the value equals `field_state.sent_value`.
+   - A webhook field is an echo when `changedBy` is the integration user and the value matches **any** value we sent for that field (`outbound_sends`).
+     - My first version compared it only with the *last* value sent, and that broke in this sequence:
+       1. portal edits A, then B, leave one after the other;
+       2. A's echo comes back after B was sent;
+       3. A's echo is treated as a newer Salesforce edit, and the field flips back to A.
+     - **Known limit:** if a Salesforce automation sets a field to a value we once sent, we read it as an echo. The convergence rule then re-sends our current value, so the automation's change is overwritten. This is rare; the client could tell us which automations touch these fields (A14).
    - For an echo we only move the Salesforce baseline forward and write one history row (`echo`).
    - The current value and its actor are not touched, so the finance user stays the author of the city.
 3. **Automation.** A field in the same webhook that we did **not** send (for example a flow that sets `owner` when `city` changes) is a real Salesforce change. It goes through R1 like any other (A14).
@@ -294,7 +303,7 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 - A send happens only when `current ≠ sf_value`. After our write is acknowledged or echoed, `sf_value = current`, so there is nothing left to send.
 - Every further send needs a **new** real edit.
 - In the worst race, Salesforce briefly holds a value that lost. The repair then sends the winner once, its echo matches, and the loop stops. This bounds it to one extra call per genuine conflict.
-- Code: `src/inbound/webhook.ts` (`isEcho`), `planFields` in `src/outbound/worker.ts`.
+- Code: `src/inbound/webhook.ts` (`isEcho`), `plan()` in `src/outbound/worker.ts`.
 
 **R9: convergence.**
 - **Invariant:** if a field's current value differs from its Salesforce baseline (or Salesforce has never seen it), the record has an open outbox row.
@@ -395,15 +404,19 @@ The service exposes these at `GET /metrics` (`src/service.ts`).
 
 ## Rules → code → proof
 
+`npm test` runs the unit tests. `npm run demo` runs 8 end-to-end scenarios against real processes.
+
 | Rule | Code | Shown by |
 |---|---|---|
-| R1 order, R6 per field | `src/core/order.ts`, `src/core/applyChange.ts` | `test/applyChange.test.ts`; demo 1, 3 |
-| R2 history | `applyChange.ts`, `field_history` | demo 1 (actors), demo 7 (`superseded` kept) |
-| R3 duplicates | `src/inbound/webhook.ts`, unique key in `schema.sql` | demo 2 |
-| R4 order, placeholders | `applyChange.ts`, `webhook.ts` | demo 3, unit tests |
-| R7 loop stop | `webhook.ts` `isEcho`, worker `planFields` | demo 4 |
-| R8 three-way | `src/core/threeWay.ts` | `test/threeWay.test.ts` |
-| R9 convergence | `src/outbound/worker.ts` | demo 7 |
-| R10 outbox | `worker.ts`, `schema.sql` | demo 5 (restart while Salesforce is down) |
-| R11 pacer | `src/outbound/pacer.ts` | demo 6, `test/pacer.test.ts` |
-| R12 signature | `src/inbound/signature.ts` | demo (unsigned request gets 401) |
+| R1 order, R6 per field | `src/core/order.ts`, `src/core/applyChange.ts` | `test/order.test.ts`, `test/applyChange.test.ts`; demo 1, 3 |
+| R2 history | `applyChange.ts`, `field_history` | demo 1 (both actors, Delhi kept), demo 3 (`superseded` kept), demo 7 (stale edit kept) |
+| R3 duplicates | `handleWebhook` in `src/inbound/webhook.ts`; the unique key in `schema.sql` | demo 2 (same `eventId`, and a new `eventId` with the same `changeId`) |
+| R4 order, placeholders | `applyChange.ts`, `recordForSfId` in `webhook.ts` | demo 3, unit tests |
+| R5 payload shape | `applySnapshot` / `snapshotDecision` in `src/core/threeWay.ts` | `test/threeWay.test.ts` |
+| R7 loop stop | `isEcho` in `webhook.ts`; `outbound_sends` written in `plan()` in `src/outbound/worker.ts` | demo 4 (1 write total; an automation field is still applied) |
+| R8 three-way | `src/core/threeWay.ts`; `reread()` in `worker.ts` | `test/threeWay.test.ts` |
+| R9 convergence | `plan()` in `worker.ts` (send current winners only) | demo 7 (stale portal value never sent), unit test "race" |
+| R10 outbox | `worker.ts`, `outbox` in `schema.sql` | demo 5 (service killed during the outage, work survives), demo 8 (quarantine) |
+| R11 pacer | `src/outbound/pacer.ts`, used by every call in `salesforceClient.ts` | demo 6 (cap 5/s, rolling-second count), `test/pacer.test.ts` |
+| R12 signature | `src/inbound/signature.ts` | demo 2 (forged signature gets 401) |
+| Outage recovery order | `probeLoop()` in `worker.ts`, `src/catchup/replay.ts` | demo 5 (lost webhook recovered from the feed before the drain) |
