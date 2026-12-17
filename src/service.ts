@@ -97,6 +97,12 @@ const server = createServer(async (req, res) => {
       const r = await readRecord(db, m[1]);
       return r ? sendJson(res, 200, r) : sendJson(res, 404, { error: 'no such record' });
     }
+    if (req.method === 'POST' && url.pathname === '/admin/quarantine/replay') {
+      // After someone fixes the data, put parked rows back in the queue (they re-plan from current values).
+      const r = await db.query(`UPDATE outbox SET status = 'pending', next_attempt_at = clock_timestamp(), last_error = NULL
+                                 WHERE status = 'quarantined' RETURNING id`);
+      return sendJson(res, 200, { requeued: r.rows.length });
+    }
     if (req.method === 'GET' && url.pathname === '/portal/lookup') {
       const r = await db.query<{ record_key: string }>(`SELECT record_key FROM records WHERE sf_id = $1`, [url.searchParams.get('sfId')]);
       return r.rows[0] ? sendJson(res, 200, r.rows[0]) : sendJson(res, 404, { error: 'not found' });
