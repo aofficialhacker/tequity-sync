@@ -76,6 +76,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS outbox_one_open_per_record
   ON outbox (record_key) WHERE status IN ('pending', 'leased');
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox (next_attempt_at) WHERE status = 'pending';
 
+-- Every value we sent to Salesforce, per field (R7). An echo is a webhook from the integration
+-- user whose value matches ANY value we sent for that field, not only the last one: two portal
+-- edits can leave one after the other and their echoes can come back in either order.
+-- Pruned after 7 days in production (echoes arrive within seconds; replays within 3 days).
+CREATE TABLE IF NOT EXISTS outbound_sends (
+  id         bigserial PRIMARY KEY,
+  record_key uuid NOT NULL REFERENCES records (record_key),
+  field      text NOT NULL,
+  value      text,
+  attempt_id text NOT NULL,
+  sent_at    timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS outbound_sends_field ON outbound_sends (record_key, field);
+
 -- Checkpoints (change-feed replay id).
 CREATE TABLE IF NOT EXISTS sync_state (
   key   text PRIMARY KEY,

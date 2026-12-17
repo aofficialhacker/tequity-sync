@@ -1,0 +1,121 @@
+import type { Db, Sql } from '../db/db.ts';
+import { applyChange, ensureOutbox, recordEcho, type Outcome } from '../core/applyChange.ts';
+import { INTEGRATION_USER, isObjectType, unknownFields, type ObjectType } from '../core/fields.ts';
+import { PRIORITY } from '../core/order.ts';
+import { verify } from './signature.ts';
+
+// Inbound path (design section 5): signature -> validate -> one transaction
+// { dedupe by eventId (R3), find or create the record (R4 placeholders), per field: echo (R7)
+//   or applyChange (R1/R2/R4), raise sf_modstamp, convergence check (R9) } -> 200.
+// The change-feed replay (src/catchup/replay.ts) calls applySalesforceEvent too.
+
+export interface SfEvent {
+  eventId: string;
+  changeId: string; // A13: stable across redeliveries
+  recordId: string;
+  objectType: ObjectType;
+  changeType: 'create' | 'update';
+  occurredAt: string;
+  changedBy: string;
+  changedFields: Record<string, string | null>;
+}
+
+export function parseEvent(x: unknown): SfEvent | string {
+  if (!x || typeof x !== 'object') return 'body must be an object';
+  const e = x as Record<string, unknown>;
+  for (const k of ['eventId', 'recordId', 'occurredAt', 'changedBy'] as const) {
+    if (typeof e[k] !== 'string' || !e[k]) return `missing ${k}`;
+  }
+  if (!isObjectType(e.objectType)) return 'unknown objectType';
+  if (Number.isNaN(Date.parse(e.occurredAt as string))) return 'occurredAt is not a time';
+  if (!e.changedFields || typeof e.changedFields !== 'object') return 'missing changedFields';
+  const fields = e.changedFields as Record<string, unknown>;
+  const bad = unknownFields(e.objectType, fields);
+  if (bad.length) return `unknown fields: ${bad.join(', ')}`;
+  for (const [k, v] of Object.entries(fields)) if (v !== null && typeof v !== 'string') return `field ${k} must be a string or null`;
+  return {
+    eventId: e.eventId as string,
+    // Without a changeId we fall back to the eventId (A13 says what that costs).
+    changeId: typeof e.changeId === 'string' && e.changeId ? e.changeId : (e.eventId as string),
+    recordId: e.recordId as string,
+    objectType: e.objectType,
+    changeType: e.changeType === 'create' ? 'create' : 'update',
+    occurredAt: e.occurredAt as string,
+    changedBy: e.changedBy as string,
+    changedFields: fields as Record<string, string | null>,
+  };
+}
+
+/** Find our record for a Salesforce id, creating a placeholder when the create has not arrived yet (R4). */
+async function recordForSfId(tx: Sql, sfId: string, objectType: ObjectType, isCreate: boolean): Promise<string> {
+  const found = await tx.query<{ record_key: string }>(`SELECT record_key FROM records WHERE sf_id = $1`, [sfId]);
+  if (found.rows[0]) {
+    if (isCreate) await tx.query(`UPDATE records SET is_placeholder = false WHERE sf_id = $1`, [sfId]);
+    return found.rows[0].record_key;
+  }
+  const r = await tx.query<{ record_key: string }>(
+    `INSERT INTO records (object_type, sf_id, is_placeholder) VALUES ($1, $2, $3) RETURNING record_key`,
+    [objectType, sfId, !isCreate],
+  );
+  return r.rows[0].record_key;
+}
+
+async function isEcho(tx: Sql, recordKey: string, field: string, value: string | null, changedBy: string): Promise<boolean> {
+  if (changedBy !== INTEGRATION_USER) return false;
+  const r = await tx.query(
+    `SELECT 1 FROM outbound_sends WHERE record_key = $1 AND field = $2 AND value IS NOT DISTINCT FROM $3 LIMIT 1`,
+    [recordKey, field, value],
+  );
+  return r.rows.length > 0;
+}
+
+export async function applySalesforceEvent(tx: Sql, ev: SfEvent): Promise<{ recordKey: string; outcomes: Record<string, Outcome> }> {
+  const recordKey = await recordForSfId(tx, ev.recordId, ev.objectType, ev.changeType === 'create');
+  const at = Date.parse(ev.occurredAt);
+  const outcomes: Record<string, Outcome> = {};
+  for (const [field, raw] of Object.entries(ev.changedFields)) {
+    let value = raw;
+    // Contact -> customer link: Salesforce id on the wire, our record_key inside (placeholder if unknown).
+    if (field === 'customerId' && raw !== null) value = await recordForSfId(tx, raw, 'Customer', false);
+    if (await isEcho(tx, recordKey, field, value, ev.changedBy)) {
+      outcomes[field] = await recordEcho(tx, { recordKey, field, value, at, actor: ev.changedBy, changeId: ev.changeId, eventKey: ev.eventId });
+    } else {
+      outcomes[field] = await applyChange(tx, {
+        recordKey, field, value, actor: ev.changedBy, source: 'salesforce', changeId: ev.changeId,
+        version: { at, priority: PRIORITY.salesforce, eventKey: ev.eventId },
+      });
+    }
+  }
+  await tx.query(
+    `UPDATE records SET sf_modstamp = GREATEST(COALESCE(sf_modstamp, $2), $2) WHERE record_key = $1`,
+    [recordKey, new Date(at)],
+  );
+  await ensureOutbox(tx, recordKey); // R9: only sends if our winner differs from what Salesforce holds
+  return { recordKey, outcomes };
+}
+
+export type WebhookResult =
+  | { status: 401 | 400; error: string }
+  | { status: 200; duplicate: true }
+  | { status: 200; duplicate: false; recordKey: string; outcomes: Record<string, Outcome> };
+
+export async function handleWebhook(db: Db, rawBody: Buffer, signature: string | undefined, secret: string): Promise<WebhookResult> {
+  if (!verify(rawBody, signature, secret)) return { status: 401, error: 'bad signature' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody.toString('utf8'));
+  } catch {
+    return { status: 400, error: 'invalid JSON' };
+  }
+  const ev = parseEvent(parsed);
+  if (typeof ev === 'string') return { status: 400, error: ev };
+  return db.transaction(async (tx) => {
+    const fresh = await tx.query(
+      `INSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING event_id`,
+      [ev.eventId],
+    );
+    if (fresh.rows.length === 0) return { status: 200 as const, duplicate: true as const };
+    const r = await applySalesforceEvent(tx, ev);
+    return { status: 200 as const, duplicate: false as const, ...r };
+  });
+}
