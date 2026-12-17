@@ -39,6 +39,7 @@ interface ChangeEvent {
   occurredAt: string;
   changedBy: string;
   changedFields: Record<string, string | null>;
+  portalId?: string; // Portal_Id__c of records the portal created
 }
 
 const records = new Map<string, SfRecord>();
@@ -87,6 +88,7 @@ function write(rec: SfRecord, incoming: Record<string, string | null>, actor: st
   const ev: ChangeEvent = {
     replayId: n, eventId: `evt_${n}`, changeId: `chg_${n}`, recordId: rec.id, objectType: rec.type, changeType,
     occurredAt: new Date(rec.lastModifiedDate).toISOString(), changedBy: actor, changedFields: changed,
+    ...(rec.portalId ? { portalId: rec.portalId } : {}),
   };
   changes.push(ev);
   if (down) stats.webhooksDropped++; // brief: webhooks sent during the outage may never arrive

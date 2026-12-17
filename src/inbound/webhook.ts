@@ -18,6 +18,7 @@ export interface SfEvent {
   occurredAt: string;
   changedBy: string;
   changedFields: Record<string, string | null>;
+  portalId?: string; // Portal_Id__c, present on records we created (A9)
 }
 
 export function parseEvent(x: unknown): SfEvent | string {
@@ -43,15 +44,25 @@ export function parseEvent(x: unknown): SfEvent | string {
     occurredAt: e.occurredAt as string,
     changedBy: e.changedBy as string,
     changedFields: fields as Record<string, string | null>,
+    portalId: typeof e.portalId === 'string' ? e.portalId : undefined,
   };
 }
 
 /** Find our record for a Salesforce id, creating a placeholder when the create has not arrived yet (R4). */
-async function recordForSfId(tx: Sql, sfId: string, objectType: ObjectType, isCreate: boolean): Promise<string> {
+export async function recordForSfId(tx: Sql, sfId: string, objectType: ObjectType, isCreate: boolean, portalId?: string): Promise<string> {
   const found = await tx.query<{ record_key: string }>(`SELECT record_key FROM records WHERE sf_id = $1`, [sfId]);
   if (found.rows[0]) {
     if (isCreate) await tx.query(`UPDATE records SET is_placeholder = false WHERE sf_id = $1`, [sfId]);
     return found.rows[0].record_key;
+  }
+  // Our own create can echo back BEFORE our HTTP call returns the new Salesforce id.
+  // The event carries Portal_Id__c (our record_key), so attach instead of creating a duplicate.
+  if (portalId && /^[0-9a-f-]{36}$/i.test(portalId)) {
+    const mine = await tx.query<{ record_key: string }>(
+      `UPDATE records SET sf_id = $2, is_placeholder = false WHERE record_key = $1 AND sf_id IS NULL RETURNING record_key`,
+      [portalId, sfId],
+    );
+    if (mine.rows[0]) return mine.rows[0].record_key;
   }
   const r = await tx.query<{ record_key: string }>(
     `INSERT INTO records (object_type, sf_id, is_placeholder) VALUES ($1, $2, $3) RETURNING record_key`,
@@ -70,7 +81,7 @@ async function isEcho(tx: Sql, recordKey: string, field: string, value: string |
 }
 
 export async function applySalesforceEvent(tx: Sql, ev: SfEvent): Promise<{ recordKey: string; outcomes: Record<string, Outcome> }> {
-  const recordKey = await recordForSfId(tx, ev.recordId, ev.objectType, ev.changeType === 'create');
+  const recordKey = await recordForSfId(tx, ev.recordId, ev.objectType, ev.changeType === 'create', ev.portalId);
   const at = Date.parse(ev.occurredAt);
   const outcomes: Record<string, Outcome> = {};
   for (const [field, raw] of Object.entries(ev.changedFields)) {
