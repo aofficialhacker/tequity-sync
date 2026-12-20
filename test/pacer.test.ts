@@ -39,27 +39,29 @@ test('a slow guard cannot bunch calls: spacing is measured from when the guard f
   for (let i = 1; i < sent.length; i++) assert.ok(sent[i] - sent[i - 1] >= 195, `gap ${i} was ${sent[i] - sent[i - 1]} ms`);
 });
 
-test('a guard shorter than half a slot costs no throughput (review round 3, #12)', async () => {
-  // 20/s = 51 ms slots. Compared with the same 10 calls WITHOUT a guard on this machine, because timer
-  // overshoot differs by OS (Windows sleeps often run ~10 ms long). A 20 ms guard run after each
-  // slot, as before the fix, would add about 9 x 20 = 180 ms.
-  async function run(guardMs: number | null): Promise<number[]> {
-    const pacer = new Pacer(20);
-    const sent: number[] = [];
-    await Promise.all(Array.from({ length: 10 }, async () => {
-      if (guardMs === null) {
-        await pacer.take();
-        sent.push(Date.now());
-      } else if (await pacer.take(async () => { await new Promise((r) => setTimeout(r, guardMs)); return true; })) sent.push(Date.now());
-    }));
-    return sent;
+test('a guard shorter than half a slot costs no throughput: it runs BEFORE the slot (review round 3, #12)', async () => {
+  // This checks the mechanism, not wall-clock totals: comparing the spans of two timed runs failed
+  // when the machine was busy (found while testing the release bundle), because load shifts the
+  // two runs differently. 4/s gives 255 ms slots; a guarded turn starts its check up to 127 ms early.
+  // A guard run AFTER the slot (the old behaviour) would start at or after the slot and stretch
+  // every gap by its own 20 ms.
+  const pacer = new Pacer(4);
+  const guardStarts: number[] = [];
+  const releases: number[] = [];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    const ok = await pacer.take(async () => {
+      guardStarts.push(Date.now());
+      await new Promise((r) => setTimeout(r, 20));
+      return true;
+    });
+    if (ok) releases.push(Date.now());
+  }));
+  for (let i = 1; i < releases.length; i++) {
+    const slot = releases[i - 1] + 255;
+    // well before its slot (expected about 127 ms early; up to ~95 ms of timer lateness still passes)
+    assert.ok(guardStarts[i] <= slot - 30, `check ${i} started ${guardStarts[i] - slot} ms relative to its slot; expected well before it`);
+    assert.ok(releases[i] - releases[i - 1] >= 254, `gap ${i} was ${releases[i] - releases[i - 1]} ms (spacing must hold)`);
   }
-  const plain = await run(null);
-  const guarded = await run(20);
-  const spanOf = (s: number[]) => s[s.length - 1] - s[0];
-  assert.ok(spanOf(guarded) < spanOf(plain) + 60, `guarded ${spanOf(guarded)} ms vs unguarded ${spanOf(plain)} ms`);
-  assert.ok(maxInRollingSecond(guarded) <= 20);
-  for (let i = 1; i < guarded.length; i++) assert.ok(guarded[i] - guarded[i - 1] >= 49, `gap ${i} was ${guarded[i] - guarded[i - 1]} ms`);
 });
 
 test('a 429 pause that arrives WHILE the guard runs: the turn waits it out, re-checks, then goes (review round 4, #9)', async () => {
