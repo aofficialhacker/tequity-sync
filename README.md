@@ -26,19 +26,19 @@ The demo starts a **fake Salesforce** and **our service** as two separate proces
    - The same change arrives again under a new `eventId`.
    - A webhook with a forged signature is rejected with 401.
 3. **Out of order.** An older webhook arrives after a newer one. The newer value stays current; the older one is kept in history.
-4. **Loop.** Our own write comes back as a webhook and is not sent again: exactly one PATCH and one echo row. A field that Salesforce automation set in the same change is still applied, and the baseline agrees, so nothing is re-sent.
+4. **Loop.** We send city and owner; Salesforce automation overrides the owner in the same save, and Salesforce's answer reaches us before its webhook. Exactly one PATCH and one echo row: the automation's owner is applied, the baseline agrees, and nothing is re-sent.
 5. **Outage.**
    - Salesforce goes down while portal edits queue up.
    - The service process is **killed** and restarted; the pending work and its attempt counts survive, and the new process starts in recovery mode.
-   - When Salesforce returns, the first call is the change-feed read: it recovers the webhook that was lost, and only then does the queue drain. The portal-created customer exists exactly once.
-6. **Rate cap.** With the cap set to 5/s, no rolling second ever holds more than 5 calls, and there are no 429s. Then Salesforce answers one call with a 429 whose `Retry-After` is an HTTP-date: every call pauses, and the create lands once.
+   - When Salesforce returns, the change feed is read to its end (recovering the webhook that was lost) before the first write starts. The portal-created customer exists exactly once.
+6. **Rate cap.** With the cap set to 5/s, no rolling second ever holds more than 5 calls, and there are no 429s. Then Salesforce answers one call with a 429 whose `Retry-After` is an HTTP-date: all 3 queued records wait out the pause, then each lands once.
 7. **Race.** A queued portal edit is beaten by a *newer* Salesforce edit. Both sides converge on the Salesforce value, and the stale value is never even attempted (0 PATCH calls).
-8. **Quarantine.** When Salesforce rejects a value (a validation rule), the work is parked with Salesforce's error and not retried. After a fix in the portal and a quarantine replay, both sides agree and nothing stays parked.
+8. **Quarantine.** When Salesforce rejects a value (a validation rule), the work is parked with Salesforce's error and not retried, even when a sales user then edits the same contact. Once the rule is lifted, the quarantine replay itself delivers the value, and nothing stays parked.
 
 Process logs go to `data/demo/logs/`. The demo exits non-zero if any scenario fails.
 
 ```
-npm test          # unit tests: ordering, apply rule, three-way compare, pacer, and one regression test per code-review finding
+npm test          # unit tests: ordering, apply rule, three-way compare, pacer, and regression tests for the code-review findings that can be tested without the network (the others are covered by the demo)
 npm run typecheck
 ```
 

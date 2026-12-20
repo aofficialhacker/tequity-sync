@@ -146,9 +146,9 @@ Postgres. The schema is `src/db/schema.sql`; the demo runs it on PGlite, which i
 | Table | One row per | Key columns | Why |
 |---|---|---|---|
 | `records` | customer or contact | `record_key` (our uuid, also `Portal_Id__c`), `object_type`, `sf_id` (unique, null until Salesforce knows it), `sf_modstamp` (latest Salesforce change time we know), `is_placeholder` | Maps ids across both systems. `sf_modstamp` feeds `If-Unmodified-Since`. |
-| `field_state` | (record, field) | **current:** `value`, `cur_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_source`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_key`, `sf_known`, `sf_provisional`. | The current value, and why it won. What Salesforce holds, used for the three-way compare and convergence. The baseline is ordered by (`sf_at`, `sf_key`) like R1. `sf_provisional` marks a baseline set from our own write's HTTP response (R7). |
+| `field_state` | (record, field) | **current:** `value`, `cur_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_source`, `snap_key` (the snapshot a current value came from, R8). **Salesforce baseline:** `sf_value`, `sf_at`, `sf_key`, `sf_known`, `sf_provisional`. | The current value, and why it won. What Salesforce holds, used for the three-way compare and convergence. The baseline is ordered by (`sf_at`, `sf_key`) like R1. `sf_provisional` marks a baseline set from our own write's HTTP response (R7). |
 | `outbound_sends` | value we planned to send, per field and attempt | `record_key`, `field`, `value`, `attempt_id`, `status` (`planned` / `sent` / `failed`), `sent_at`. Written as `planned` while planning; set to `sent` right before the request leaves; `failed` after a 400, 412 or 429. | Echo detection (R7). Only `sent` values near the event's time count. It keeps **every** sent value, not only the last: two portal edits can leave one after the other, and their echoes can come back in either order. |
-| `field_history` | received edit × field | `value`, `actor`, `source`, `occurred_at`, `received_at`, `event_key`, `change_id`, `outcome` (`applied` / `superseded` / `echo`), `approx_time`, `replaced_by`. Unique key on (`source`, `change_id`, `field`). | Append-only. "Who changed the phone, who changed the city" is a query. Losers are kept. The one update ever made: `replaced_by` on a snapshot row once the real event explains it (R8). |
+| `field_history` | received edit × field | `value`, `actor`, `source`, `occurred_at`, `received_at`, `event_key`, `change_id`, `outcome` (`applied` / `superseded` / `echo`), `approx_time`, `replaced_by`, `unknown_order` (a Salesforce value of unknown time that met a waiting portal edit, R8). Unique key on (`source`, `change_id`, `field`). | Append-only. "Who changed the phone, who changed the city" is a query. Losers are kept. The one update ever made: `replaced_by` on a snapshot row once the real event explains it (R8). |
 | `processed_events` | webhook `eventId` | `event_id` PK, `received_at` | Fast duplicate check. The unique key in `field_history` is the permanent guard. |
 | `outbox` | record that needs a Salesforce write | `status` (`pending` / `leased` / `acked` / `quarantined` / `retired`), `attempts`, `next_attempt_at`, `lease_until`, `attempt_id`, `sent_fields`, `last_error`. Partial unique index: **at most one open row per record**. | The durable "work to do". It survives restarts. One open row per record gives coalescing and one in-flight call per record. |
 | `sync_state` | key | `feed_replay_id` | The change-feed checkpoint, committed with each page. |
@@ -161,7 +161,7 @@ Postgres. The schema is `src/db/schema.sql`; the demo runs it on PGlite, which i
 
 **Size at 5M records.**
 - `field_state` holds about 5M × 4.5 average fields ≈ 23M rows, or about 3–4 GB with indexes.
-- `field_history` has one row per **field** per received edit, plus one per echoed field. At a sustained peak (10 portal + 5 Salesforce edits/s, 10 echoes/s), with 1.5 fields per edit: 25 × 1.5 × 86,400 ≈ **3.2M rows a day**. That is an upper bound, because a real day has quiet hours. It is partitioned by month.
+- `field_history` has one row per **field** per received edit, plus one per echoed field. At a sustained peak (10 portal + 5 Salesforce edits/s, 10 echoes/s), with 1.5 fields per edit: 25 × 1.5 × 86,400 ≈ **3.2M rows a day**. That is an upper bound, because a real day has quiet hours. In production it would be partitioned by month; the demo schema does not partition it (section 12).
 - `outbox` holds only open work: during the outage peak that is 216k rows; normally a few hundred.
 
 ---
@@ -174,13 +174,16 @@ Code: `handleWebhook` and `applySalesforceEvent` in `src/inbound/webhook.ts`, wh
 2. **Parse and validate.** `objectType` must be Customer or Contact. The fields must be in the allow-list for that object (`src/core/fields.ts`). `occurredAt` must be a valid time. Return 400 otherwise.
 3. **Open one transaction:**
    1. Run `INSERT INTO processed_events(event_id) ON CONFLICT DO NOTHING`. If no row was inserted, this is a **duplicate**: commit and return 200 (R3).
-   2. Find the record by `sf_id`. If it is unknown, create a **placeholder** record (R4). For a Contact, translate `customerId` (a Salesforce id) into the customer's `record_key`, creating a customer placeholder if needed.
+   2. Find the record by `sf_id`. If it is unknown, create a **placeholder** record (R4). For a Contact, translate `customerId` (a Salesforce id) into the customer's `record_key`, creating a customer placeholder if needed. **Lock the record row** (`lockRecord`): every path that reads "what still differs" and then decides about the outbox takes this lock first, in the order records → field_state → outbox, so two paths never decide on one record from stale reads.
    3. Process each field in `changedFields`:
-      - **Full-record payloads only (R5):** a field equal to the Salesforce baseline is not an edit (`observeUnchanged`).
+      - **Full-record payloads only (R5):** a field equal to the Salesforce baseline is not an edit (`observeUnchanged`). A field that differs is an observation at an unknown time, handled like a snapshot (R8), not an edit made at `occurredAt` by this actor.
       - **Echo check (R7):** `changedBy` is the integration user **and** the value matches a value we actually sent for that field (`outbound_sends`, status `sent`), sent between 15 s before and 2 s after `occurredAt`. Then it is an echo: move the Salesforce baseline forward, write a history row with outcome `echo`, and leave the current value as it is.
       - **Otherwise:** call `applyChange`, which writes history and applies the change only if R1 says it wins. The R1 key is the stable `changeId`.
    4. Raise `records.sf_modstamp` to `occurredAt` if that is later.
-   5. **Convergence check (R9):** for every field of the record whose current value differs from the Salesforce baseline, make sure an open outbox row exists.
+   5. **Convergence check (R9):** for every field of the record whose current value differs from the Salesforce baseline, make sure an open outbox row exists. **Exception:** if the record's newest quarantined row was rejected for exactly the **same set** of values that still differ, nothing new is queued. Those values stay parked until someone changes them or replays the quarantine. Before this rule, every sales edit to the contact re-sent the rejected value.
+      - A smaller set is new work. Example: a bad email and a valid city were rejected together, and finance restores the email; the city alone must go.
+      - A later successful send for the record retires its quarantined rows. Salesforce accepted the record's whole difference, so the old rejection is obsolete and must not block that value later.
+      - So does the record matching Salesforce again with no send at all. Example: Salesforce holds A and rejects B, finance restores A, and later, after the rule was lifted, enters B again. The second B is a fresh edit and goes.
 4. Commit, then return 200.
 
 Nothing reaches the network until the commit. A crash before the commit means Salesforce gets no 200 and redelivers.
@@ -192,7 +195,7 @@ Code: `src/portal/portalApi.ts`, `src/outbound/worker.ts`, `src/outbound/pacer.t
 **The save, in one transaction:**
 1. Lock the record row with `SELECT … FOR UPDATE`.
 2. Read the version time with `date_trunc('milliseconds', clock_timestamp())`. That is the database clock, after the lock (A5). The event key is `portal:<19-digit sequence>` from `portal_save_seq`, also taken after the lock, so two saves to one record in the same millisecond keep their real order. (A random id here let the earlier save win half the time.)
-   - The save is validated first: at least one field, fields on the allow-list, and a `customerId` that is the id of an existing customer, checked in the same transaction.
+   - The save is validated first: at least one field, fields on the allow-list, and a `customerId` that is the id of an existing customer. The customer is read without a lock: records are never deleted, and a lock on it (contact, then customer) could deadlock against a feed page that locks the customer, then the contact. The link is stored in lower case, the form Postgres prints uuids in, so it compares equal to Salesforce's copy.
 3. For each field:
    - write a history row;
    - apply R1; normally the portal edit is the newest and wins;
@@ -210,22 +213,25 @@ The edit is now safe on disk, even if Salesforce is down.
    - Write the planned values to `outbound_sends` as `planned`.
    - **Our own create can echo back before our call returns the new Salesforce id.** The event carries `Portal_Id__c` (A9), and the inbound path attaches the Salesforce id to our existing record instead of making a placeholder. Without that, the record would be duplicated.
 4. **Wait for the pacer** (R11). The wait can be long (a 429 pause), and a lease can expire in it.
-5. **Guard, right before the request leaves** (`guardFor` in `worker.ts`), in one short transaction:
-   - renew the lease; if it already expired, **send nothing** (another worker may own the row now);
-   - re-plan; if the values to send changed while we waited, send nothing and re-plan at once;
-   - mark this attempt's `outbound_sends` rows `sent`, **before** the call, so an echo that beats our response is still recognised.
+5. **Guard, inside our pacer turn, right before the request leaves** (`guardFor` in `worker.ts`). One short transaction that locks the record. It waits at most 200 ms for that lock (`lock_timeout`; on server Postgres, see the PGlite limit in section 12): every call queues behind the guard, so a guard stuck on a busy record would stall all outbound traffic. A guard that times out or fails sends nothing and the row is re-planned. It sends **nothing** unless all of these hold (the health check is repeated at the very end, after the lock was won):
+   - Salesforce is healthy, and the circuit breaker has not opened since we planned. A send that waited in the pacer while Salesforce went down and came back must not leave before the replay;
+   - we still hold the lease (renewed here); if it expired, another worker may own the row now;
+   - the record is still the one we planned for: the same Salesforce id and the same known modified time. A create's late result, or any newer Salesforce change, makes the plan (upsert or conditional update, and its `If-Unmodified-Since`) stale;
+   - the values to send are unchanged.
+
+   Otherwise the row is re-planned at once. If all hold, it marks this attempt's `outbound_sends` rows `sent`, **before** the call, so an echo that beats our response is still recognised. If the turn is then cancelled (a 429 pause arrives, and the re-check refuses), those rows are marked `failed` again: a value that never left can never count as an echo.
 6. **Send:**
    - an upsert by `Portal_Id__c` if `sf_id` is null;
    - otherwise a PATCH with `If-Unmodified-Since: records.sf_modstamp`.
-7. **Handle the outcome**, each in one transaction. **Every write is fenced on `attempt_id`:** a slower, older attempt never writes over a newer owner's results (R10):
+7. **Handle the outcome**, each in one transaction that locks the record. **Every write is fenced on `attempt_id`:** a slower, older attempt never writes over a newer owner's results (R10). The one exception is a create's new Salesforce id **and its modified time**, which are always stored, owner or not. They are facts. Dropping the id let a later attempt send a blind upsert, and an id without its time made the next update go out without `If-Unmodified-Since`.
 
 | Response | What we do |
 |---|---|
-| 2xx | Store `sf_id`. Set the baseline to the values sent, at the returned modified time, as **provisional**: the response only repeats what we asked for. A real Salesforce event with the same time replaces it (an automation may have changed one of those fields in the same save; R7). Raise `sf_modstamp`. Re-plan: if a field still differs (a newer portal edit came in during the call), set the row back to `pending`; otherwise mark it `acked`. |
-| 412 | Salesforce changed the record after the last version we know. **The lease is kept through recovery**, so no other worker repeats the same 412 meanwhile. Replay the change feed (R8), which brings in the missing Salesforce edits with their real times. If the feed **could not be read**, back off and retry later; no guessing. If the feed was read to its end and did not move `sf_modstamp`, re-read the record and run the three-way compare. Then re-plan at once; this is not counted as a failure. |
-| 429 | Pause **all** outbound calls for `Retry-After` (the pacer is global). `Retry-After` is read as seconds or as an HTTP-date, clamped to 1 s – 5 min. Set the row back to `pending`. Nothing is dropped. |
-| 5xx, timeout, network error | Back to `pending` with exponential backoff (1 s, 2 s, 4 s … up to 60 s, with ±20% jitter), and the worker opens the circuit breaker (section 10). A timeout after sending is "unknown"; its sends stay `sent`, so a late echo is still recognised. The retry is safe because an upsert by external id and a conditional PATCH can both be repeated. |
-| 400 / 404 (validation, deleted) | If the rejected values are **still current**, mark the row `quarantined` and keep `last_error`. If a user corrected them while the call was in flight, retry with the correction instead of parking it with the bad value. Quarantined rows are counted in metrics and listed at `GET /admin/quarantine`. `npm run replay-quarantine` re-queues them after a fix, merging per record: a row whose record already has open work is `retired`; otherwise the newest quarantined row is re-queued. |
+| 2xx | Store `sf_id`. Set the baseline to the values sent, at the returned modified time, as **provisional**: the response only repeats what we asked for. A real Salesforce event with the same time replaces it (an automation may have changed one of those fields in the same save; R7). Raise `sf_modstamp`. Re-plan: if a field still differs (a newer portal edit came in during the call), set the row back to `pending`; otherwise mark it `acked`. **No-op write:** if Salesforce answers with the record's previous modified time, our write changed nothing, because Salesforce already holds these values (perhaps in a spelling it treats as equal). No event will ever come, so the sent values become the baseline; otherwise the worker would re-send forever. This holds **only if nothing newer is known about the record since we planned**. If a Salesforce change arrived while our answer was on its way, forcing "Salesforce holds what we sent" would hide that change for good, so the row is re-planned instead. The confirmed baseline takes the returned time too, so a delayed older event cannot replace it. |
+| 412 | Salesforce changed the record after the last version we know. **The lease is kept, and renewed, through recovery**, so no other worker repeats the same 412 meanwhile. Replay the change feed (R8), which brings in the missing Salesforce edits with their real times. If the feed **could not be read**, back off and retry later; no guessing. If the feed was read to its end and did not move `sf_modstamp`, re-read the record and run the three-way compare, only if we still hold the lease. Then re-plan at once; this is not counted as a failure. |
+| 429 | Pause **all** outbound calls for `Retry-After` (the pacer is global). `Retry-After` is read as seconds or as an HTTP-date, clamped to 1 s – 5 min. It comes from the status line and headers, read before the body, so a 429 whose body was cut off still pauses everyone. Set the row back to `pending`. Nothing is dropped. |
+| 5xx, timeout, network error | Back to `pending` with exponential backoff (1 s, 2 s, 4 s … up to 60 s, with ±20% jitter), and the worker opens the circuit breaker (section 10). A timeout after sending is "unknown"; its sends stay `sent`, so a late echo is still recognised. A 2xx whose body is cut off, or a write answer without a record id and modified time, is also "unknown", not success. The retry is safe because an upsert by external id and a conditional PATCH can both be repeated. |
+| 400 / 404 (validation, deleted) | If the rejected values are **still current**, mark the row `quarantined` and keep `last_error`. If a user corrected them while the call was in flight, retry with the correction instead of parking it with the bad value. Quarantined rows are counted in metrics and listed at `GET /admin/quarantine`. `npm run replay-quarantine` re-queues them after a fix, merging per record: a row whose record already has open work is `retired`; otherwise the newest quarantined row is re-queued. It first locks the records it found and then changes only those; a row quarantined meanwhile waits for the next replay. |
 
 The table above is **R10**, the outbox state machine: `pending → leased → acked | quarantined → (replay) pending | retired`, and an expired lease returns the row to `pending`.
 
@@ -236,6 +242,10 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 - **It spaces calls evenly instead of letting them burst.** Each call waits until `1000 / rate × 1.02` ms after the **actual** start of the previous one. The 2% covers network jitter compressing the spacing.
   - My first version handed out slots in advance from the *planned* times. When the event loop ran late, every overdue caller fired at once.
   - The unit test caught this under parallel load. Callers now queue, and the spacing is measured from real release times.
+- **The worker's last check (the guard) runs inside its pacer turn**, and the spacing is measured from the moment the request is released, after the check. When the check ran after the turn, one slow check (a database transaction) pushed a call late while the next left on time: six calls in one second at a cap of five.
+  - **The check starts half a slot early** (6.4 ms at 80/s) and the call is still released no earlier than its slot. At the release itself, "is Salesforce still healthy" is checked again, in memory, at no cost. A check faster than that costs no throughput. A check run after the slot would have cost its own time on every call: a 3 ms check cut 76.9/s to about 62/s. A slower check only lowers throughput; it never breaks the spacing.
+  - A 429 that arrives during the check is honoured: the turn waits again and re-checks. A refused turn uses no slot.
+- **Timer precision.** The ceiling assumes millisecond timers, as on Linux. On Windows a short sleep can overshoot by about 10 ms (measured on the development laptop: 10 calls at 20/s took 560 ms, not 460). Production runs on Linux.
 - A token bucket that holds 80 tokens could send 80 at once after an idle moment, plus 80 more as it refills, which is about 160 in one rolling second. **Pacing guarantees that no rolling second ever holds more than `rate` calls.**
 - We run at **80/s against the cap of 100**. The 20% headroom covers clock differences in how Salesforce counts, plus any other client sharing the integration user.
 - **The real ceiling is 76.9 calls/s, not 80.** The spacing is 1000 ÷ 80 × 1.02 = 12.75 ms, and the clock counts whole milliseconds, so in practice calls leave at least 13 ms apart: 1000 ÷ 13 = 76.9/s. Section 10 uses 76.9.
@@ -346,10 +356,17 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 **R8: three-way compare for snapshot reads** (`src/core/threeWay.ts`).
 - When we only get a snapshot (a re-read after an unexplained 412, or a getUpdated-style catch-up), each snapshot field is compared with `sf_value`, the last value we know Salesforce held:
   - **equal:** Salesforce did not change this field. Any newer portal value stays, and nothing is written.
-  - **different:** Salesforce changed it. It is applied through R1 with `version_at = LastModifiedDate`, and history is marked `approx_time = true`, because the record's time is an upper bound for that field.
+  - **different:** Salesforce changed it, at some time up to the record's `LastModifiedDate`. We do not know when.
+    - **No portal edit to this field is waiting:** it is applied through R1 with `version_at = LastModifiedDate`, and history is marked `approx_time = true`.
+    - **A portal edit to this field is waiting to reach Salesforce:** the order is unknown. **Decision (20 Dec): the portal edit stays current**, as on an exact tie (A7). The Salesforce value is kept in history as `superseded`, with `approx_time` and `unknown_order = true` so the conflict can be listed. The baseline moves to it (Salesforce does hold it), so the portal value is sent.
+    - If Salesforce's change was really later, its real event arrives through the feed with its true time, wins on R1, and is sent back. The two sides converge on the true winner either way; at worst Salesforce briefly holds the portal value.
+    - Before this decision the snapshot won with its upper-bound time. Example: Salesforce sets Pune at 10:00 (its webhook lost), finance sets Noida at 10:30, and a snapshot at 11:00 says Pune. Pune won, although Noida was newer.
 - This is what stops a stale snapshot from overwriting a portal edit that Salesforce has not received yet.
+- **Full-record webhooks** (R5) use the same rule for each field that differs from the baseline. Such a webhook cannot say which fields *this* event changed, so it is an observation, not an edit by its actor at its time.
+- **An observation older than the baseline is ignored.** If we already know what Salesforce held at a later time, an older snapshot or full-record webhook describes the past. Example: finance's B reached Salesforce at 12:00, then a delayed 11:00 full-record webhook still carries the old A. Applied with its 11:00 time, A would beat B's own 10:00 edit time and be sent back. The real history of that period comes from the feed.
 - **A snapshot is a guess at the actor and the time.** It names the record's *last* modifier, who may not be the person who changed this field. So a snapshot runs only when the feed was read to its end and still did not explain the 412, never when the feed could not be read.
-- **When the real event turns up later** (the feed caught up), it explains the snapshot: same field, same value, an earlier time. It becomes the current version with its true time and author, and the snapshot's history row gets `replaced_by = <changeId>` instead of standing as a second edit.
+- **When the real event turns up later** (the feed caught up), it names the real author. The snapshot's history row gets `replaced_by = <changeId>` instead of standing as a second edit, and the current value takes that author. If several real events match (Salesforce set the same value twice), the latest one wins, but only events at or before the snapshot's time can explain it. One that set the value again after the snapshot (B at the 11:00 snapshot, C at 11:10, B at 11:20) stays in history; it is not named as the author of what the snapshot saw. The snapshot is found through `field_state.snap_key`, which a full-record webhook repeating the value does not erase.
+- **The current time stays the snapshot's.** The snapshot proves Salesforce held this value at that time, so every earlier event must keep losing. (A version that moved the time back let an earlier C beat the final B in A→B→C→B, and we sent C back to Salesforce.)
 
 ## 10. The 6-hour outage: what is on disk, how we drain it, and the minutes
 
@@ -370,7 +387,7 @@ The table above is **R10**, the outbox state machine: `pending → leased → ac
 **A restart is always treated as a recovery.** The worker starts with the breaker open and replays the feed before it sends anything. A crash during an outage that has ended by the time we restart therefore cannot push queued portal values over newer Salesforce edits. Demo 5 kills the service in the outage and checks that the first call after it is the feed read.
 
 **When it comes back, in this order (`src/catchup/replay.ts`):**
-1. **Replay the change feed from the checkpoint, to its end.** Pages of 1,000 events go through the inbound rules (R3 drops anything a webhook already delivered). The checkpoint is committed in the same transaction as each page. This brings our Salesforce baselines and current values up to date first. That includes our own creates that landed before a timeout: their events carry `Portal_Id__c`, so the record gets its `sf_id` and the retry becomes a conditional update, not a blind upsert.
+1. **Replay the change feed from the checkpoint, to its end.** Pages of 1,000 events (`FEED_PAGE_SIZE`; the demo uses 3, so every replay spans several pages) go through the inbound rules (R3 drops anything a webhook already delivered). The checkpoint is committed in the same transaction as each page. A page locks several records in feed order; if server Postgres cancels it for a deadlock, the page is retried. This brings our Salesforce baselines and current values up to date first. That includes our own creates that landed before a timeout: their events carry `Portal_Id__c`, so the record gets its `sf_id` and the retry becomes a conditional update, not a blind upsert.
 2. **Drain the outbox** at the paced rate. Each row is re-planned at send time (R9), so portal edits that Salesforce overtook during the outage are not sent.
 
 Replay comes first because draining first would send portal values without knowing what Salesforce changed. It would cause a 412 per conflicting record and more calls.
@@ -382,7 +399,7 @@ Replay comes first because draining first would send portal values without knowi
 | Outage length | 6 h × 3,600 s | 21,600 s |
 | Portal edits queued | 21,600 s × 10 edits/s | 216,000 calls (one per edit, before coalescing) |
 | Salesforce edits to recover | 21,600 s × 5 edits/s | 108,000 events |
-| Feed reads | 108,000 ÷ 1,000 per page = 108 full pages, **plus 1 empty read** that proves the end | 109 API calls (1.4 s of budget) |
+| Feed reads | 108,000 ÷ 1,000 per page = 108 full pages. The end is known from the newest replay id the feed reports, not from a short page (a server can cap the page size). Without that id, 1 more empty read proves the end | 108 API calls, or 109 (1.4 s of budget) |
 | Replay apply time (assumed 1,000 events/s on server Postgres, one transaction per page) | 108,000 ÷ 1,000/s | **108 s** |
 | New portal edits during replay | 108 s × 10/s | 1,080 calls |
 | Outbox to drain | 216,000 + 1,080 | 217,080 calls |
@@ -391,7 +408,10 @@ Replay comes first because draining first would send portal values without knowi
 | **Total catch-up** | (108 + 3,244) s ÷ 60 | **≈ 55.9 minutes** |
 
 - **With coalescing:** if 20% of the queued edits hit a record that already has an open outbox row, the drain is 173,880 ÷ 66.9 = 2,598 s, and the total is (108 + 2,598) ÷ 60 ≈ **45.1 minutes**. The real coalescing rate is unknown until we see data.
-- **Worst case with conflicts during the drain:** Salesforce users keep editing at 5 edits/s for the whole drain. If every edit hits a record still waiting in our queue, each costs at most 2 extra calls (a 412 plus a retry; the feed read is shared). That is a continuous 10 calls/s of extra demand, so the drain runs at 56.9/s: (108 + 217,080 ÷ 56.9) ÷ 60 ≈ **65.4 minutes**. (An earlier version of this doc counted the conflicts only for the original drain time and gave 61 minutes; that undercounts, because conflicts keep arriving while the drain is extended.)
+- **With conflicts during the drain:** Salesforce users keep editing at 5 edits/s for the whole drain, and every edit hits a record still waiting in our queue.
+  - **Typical conflict, 2 extra calls:** the failed PATCH (412) and one feed read. Concurrent 412s share one replay, and the feed explains the change, so no re-read is needed. That is 10 calls/s of extra demand, a drain at 56.9/s, and (108 + 217,080 ÷ 56.9) ÷ 60 ≈ **65.4 minutes**.
+  - **Worst case, 3 extra calls:** the failed PATCH, a feed read that no other 412 shares, and a re-read of the record because the feed lagged. That is 15 calls/s of extra demand and a drain at 51.9/s: (108 + 217,080 ÷ 51.9) ÷ 60 ≈ **71.5 minutes**.
+  - (An earlier version of this doc counted the conflicts only over the original drain time and gave 61 minutes. That undercounts, because conflicts keep arriving while the drain is extended.)
 - **What is not counted:** inbound echoes (about 67 webhooks/s during the drain). They arrive at our endpoint and are outside the cap.
 
 ## 11. Three numbers to watch, and when to call someone
@@ -400,7 +420,7 @@ The service exposes these at `GET /metrics` (`src/service.ts`).
 
 | Number | Normal | Page someone when | Why that value |
 |---|---|---|---|
-| **Age of the oldest `pending` outbox row** | under 2 s | **over 20 s, holding for 1 minute, while Salesforce is healthy** (`oldest_pending_over_20s_for_1m_while_healthy`) | The 30 s promise needs the last ~9 s for the call itself and slack (worst case below). 20 s is about 1,340 calls of backlog at 66.9/s. Muted during a declared outage; the next row covers that case. The 1-minute hold stops one slow sample from paging. |
+| **Age of the oldest `pending` outbox row** | under 2 s | **over 20 s, holding for 1 minute, while Salesforce is healthy** (`oldest_pending_over_20s_for_1m_while_healthy`) | The 30 s promise needs the last ~9 s for the call itself and slack (see the estimate below). 20 s is about 1,340 calls of backlog at 66.9/s. Muted during a declared outage; the next row covers that case. The 1-minute hold stops one slow sample from paging. |
 | **Outbox depth (pending + leased)** | under 100 | **over 1,400** (`backlog_over_1400`); and, as a dashboard rule outside this service, **still growing 15 min after Salesforce recovers** | Above about 1,400 the 30 s promise is already broken for the newest edit. Growth after recovery means the drain rate is below the arrival rate, so we would never catch up. |
 | **Salesforce call failure rate (5xx + 429 + timeouts) ÷ calls** | under 0.5% | **over 5% over the last 5 minutes**, with at least 20 calls in the window (`failure_rate_over_5pct_for_5m`) | 5% means roughly 1 retry in 20 eats budget. Persistent 429s mean someone else is using our cap, or ours is set wrong. A rolling window, not the lifetime ratio, so an old outage does not keep it red. |
 
@@ -409,22 +429,24 @@ The service exposes these at `GET /metrics` (`src/service.ts`).
 - the number of quarantined rows;
 - placeholders older than 1 h.
 
-**Why the 30 seconds close while both systems are up.** These are bounds, not averages, and each rests on a stated assumption:
-- **Portal → Salesforce, worst case for the newest edit:**
+**When the 30 seconds hold while both systems are up.** This is an estimate under stated conditions, not a guarantee. A percentile cannot bound the slowest case, and an alert only tells us when a condition broke; it does not prevent it.
 
-| Part | Bound | From |
+- **Portal → Salesforce, the newest edit, when the conditions hold:**
+
+| Part | Estimate | Condition it rests on |
 |---|---|---|
-| Waiting behind a backlog | 1,400 queued ÷ 66.9/s = 20.9 s | the depth alert keeps the backlog under 1,400 |
+| Waiting behind a backlog | backlog ÷ 66.9/s; 1,400 → 20.9 s | the backlog is under 1,400 (the depth alert says when it is not) |
 | Worker picks the row | 0.1 s | the idle poll |
-| The call itself | 1 s | A16: write p99 under 1 s |
-| **Total** | **≈ 22 s** | leaves 8 s |
+| The call itself | 1 s | A16: a write takes under 1 s (p99) |
+| **Total** | **≈ 22 s at a 1,400 backlog; ≈ 1.5 s at normal load** | |
 
-  - The 8 s of slack covers **one** retry (1 s backoff plus a 1 s call), or one 429 pause of up to about 6 s.
-  - At normal load the backlog is near zero: 10 edits/s against a 76.9/s ceiling is 13% utilisation, and Little's law gives 77/s × 0.3 s ≈ 23 calls in flight at full rate, so production runs 32 worker loops. The typical total is under 1.5 s.
-- **Salesforce → portal:** webhook delivery (p99 5 s, A15) plus our handling (p95 measured, about 10 ms) is under 6 s. It does not depend on our outbound queue.
-- **The limit, stated plainly:**
-  - Two retries in a row, or a 429 pause longer than about 6 s, break the 30 s for the edits caught in it. The age alert pages us.
-  - A webhook later than its p99 is outside what we control. The lag query shows it.
+  - At normal load the backlog is near zero. 10 edits/s against a 76.9/s ceiling is 13% utilisation, and Little's law gives 77/s × 0.3 s ≈ 23 calls in flight at full rate, so production runs 32 worker loops.
+- **What breaks it** (each is visible on `/metrics`):
+  - **One server error or timeout opens the circuit breaker.** Sending stops until the next probe, up to 10 s (`PROBE_MS`), plus a replay, normally one empty feed read. So one such error costs up to about 10 s. With a near-empty queue the 30 s still holds. Above a backlog of about 1,000 (15 s of drain) it does not.
+  - **A 429 pause** longer than the slack left by the backlog.
+  - **A write slower than 1 s**, or a burst above about 1,400 queued edits.
+  - The age alert pages us when any of these lasts a minute.
+- **Salesforce → portal:** webhook delivery (A15: p99 5 s) plus our handling (p95 measured, about 10 ms) is about 5 s. It does not depend on our outbound queue. A webhook slower than Salesforce's p99 is outside what we control; the lag query shows it.
 
 ## 12. What I am leaving out of this weekend's work
 
@@ -436,10 +458,16 @@ The service exposes these at `GET /metrics` (`src/service.ts`).
   - secrets management;
   - partitioning `field_history`;
   - keeping pacer state across restarts (a stated limit in section 6);
+  - schema migrations: the schema is created fresh (`CREATE TABLE IF NOT EXISTS`), so a database made by an older version of this code is not upgraded. Nothing is deployed, and the demo starts from an empty database. Production would use a migration tool;
   - tracing.
 - **Multiple worker processes.** The SQL already uses `FOR UPDATE SKIP LOCKED`, but the demo's PGlite is single-connection, so the demo runs one process with 4 loops. Running more workers needs server Postgres and changes no rule.
 - **Optimistic locking for the portal UI** (A4, a 409 on a stale save).
 - **Field-level validation matching Salesforce's rules.** Those rejections land in quarantine instead.
+
+**Known limits I chose to leave** (found in the final review round; each needs events a few milliseconds apart, and closing it fully costs more than it saves):
+- **A portal edit in the last few milliseconds before a send.** The send check runs up to half a slot (6.4 ms) before the request leaves. Only "is Salesforce healthy" is re-checked at the release. A portal edit committed in that gap is not: the write carries the previous values, the result step sees the new value still differs, and the row is sent again. Cost: one extra write. The two sides do not diverge.
+- **An echo matched to a value that never left.** The send check marks the values `sent` just before the release. If a 429 pause arrives in that gap, and in the same few milliseconds an automation webhook carries exactly that value for that field, it is recorded as our echo instead of a Salesforce change. The values are marked `failed` as soon as the turn is cancelled, so the window is the gap itself. Marking them after the release would add database time between release and send, which is what let calls bunch past the cap before (section 6).
+- **The 200 ms lock limit holds on server Postgres, not in the demo.** PGlite runs one transaction at a time and queues the next one before any of its SQL runs. So in the demo a long feed page can hold up the send check, and every call queued behind it, until the page commits. On server Postgres each transaction has its own connection, and `lock_timeout` bounds the wait.
 
 ---
 
@@ -455,10 +483,10 @@ The service exposes these at `GET /metrics` (`src/service.ts`).
 | R4 order, placeholders | `applyChange.ts`, `recordForSfId` in `webhook.ts` | demo 3, unit tests |
 | R5 payload shape | `observeUnchanged` in `applyChange.ts`, `WEBHOOK_PAYLOAD` in `src/service.ts` | `test/reviewFixes.test.ts` (full payloads through the webhook handler, including a late older event) |
 | R7 loop stop | `isEcho` in `webhook.ts`; `outbound_sends` planned in `plan()`, marked sent in `guardFor()` in `src/outbound/worker.ts`; `provisionalBaseline` / `advanceBaseline` in `applyChange.ts` | demo 4 (exactly 1 PATCH and 1 echo row; the automation owner applied and the baseline agrees); `test/reviewFixes.test.ts` (findings 1 and 5) |
-| R8 three-way | `src/core/threeWay.ts`; `reread()` in `worker.ts`; reconciliation in `applyChange` | `test/threeWay.test.ts`; `test/reviewFixes.test.ts` (a real event replaces a snapshot) |
+| R8 three-way, unknown order | `src/core/threeWay.ts` (`observeChangedField`); `recordUnknownOrder` and the snapshot attribution in `applyChange.ts`; `reread()` in `worker.ts` | `test/threeWay.test.ts`; `test/reviewFixes.test.ts` (portal edit kept on unknown order, A→B→C→B, a real event names the snapshot's author, full-record webhook) |
 | R9 convergence | `plan()` and `guardFor()` in `worker.ts` (send current winners only) | demo 7 (stale portal value never even attempted: 0 PATCH calls), unit test "race" |
-| R10 outbox | `worker.ts` (lease, guard, fenced results), `outbox` in `schema.sql`, `replayQuarantine` in `src/db/housekeeping.ts` | demo 5 (service killed during the outage, work survives), demo 8 (error stored, no retries while parked, fix + replay converges); `test/reviewFixes.test.ts` (replay merge, save validation) |
-| R11 pacer | `src/outbound/pacer.ts`, used by every call in `salesforceClient.ts`; `parseRetryAfter` | demo 6 (cap 5/s, rolling-second count; an injected 429 with an HTTP-date pauses every call), `test/pacer.test.ts`, `test/reviewFixes.test.ts` |
+| R10 outbox | `worker.ts` (lease, guard, fenced results, record lock, the no-op net: `test/worker.test.ts` runs the real worker loop against a stand-in Salesforce), `outbox` in `schema.sql`, `ensureOutbox` (parked values), `replayQuarantine` in `src/db/housekeeping.ts` | demo 5 (service killed during the outage, work survives), demo 8 (error stored; no retry while parked, even after a Salesforce edit; the replay itself delivers once the rule is lifted); `test/reviewFixes.test.ts` (replay merge, parked values, save validation, canonical customer link) |
+| R11 pacer | `src/outbound/pacer.ts` (guard inside the turn), used by every call in `salesforceClient.ts`; `parseRetryAfter` | demo 6 (cap 5/s, rolling-second count; an injected 429 with an HTTP-date holds all 3 queued records), `test/pacer.test.ts` (a slow guard cannot bunch calls), `test/reviewFixes.test.ts` |
 | R12 signature | `src/inbound/signature.ts` | demo 2 (forged signature gets 401) |
 | Outage recovery order | `probeLoop()` in `worker.ts` (starts unhealthy), `src/catchup/replay.ts` | demo 5 (restart in recovery mode; first call after the outage is the feed read; lost webhook recovered) |
 | Retention | `prune()` in `src/db/housekeeping.ts`, hourly from the worker | (time-based; not exercised by the demo) |
