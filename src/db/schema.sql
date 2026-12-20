@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS field_state (
   cur_event_key text NOT NULL,
   cur_actor     text NOT NULL,
   cur_source    text NOT NULL CHECK (cur_source IN ('salesforce', 'portal')),
+  -- when the current value came from a snapshot (R8): that snapshot's event key, kept even if a
+  -- later full-record webhook re-dates the value, so a late real event can still name the author
+  snap_key      text,
   -- Salesforce baseline: the last value we know Salesforce holds (R8, R9).
   -- Ordered like R1 by (sf_at, sf_key). sf_provisional = written from OUR write's HTTP response,
   -- which only says what we asked for; a real Salesforce event at the same time replaces it.
@@ -48,6 +51,7 @@ CREATE TABLE IF NOT EXISTS field_history (
   outcome     text NOT NULL CHECK (outcome IN ('applied', 'superseded', 'echo')),
   approx_time boolean NOT NULL DEFAULT false, -- true when the time came from a record-level snapshot (R8)
   replaced_by text,                           -- snapshot rows only: change id of the real event that later explained it
+  unknown_order boolean NOT NULL DEFAULT false, -- snapshot value met a pending portal edit; order unknown, portal kept (R8)
   UNIQUE (source, change_id, field)           -- R3: the same change never lands twice
 );
 CREATE INDEX IF NOT EXISTS field_history_record ON field_history (record_key, field, occurred_at);

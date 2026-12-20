@@ -26,8 +26,8 @@ function validate(objectType: ObjectType, fields: Record<string, unknown>, edite
 }
 
 /**
- * A contact's customer link must point at a customer that exists here. Checked inside the save
- * transaction, so the customer cannot vanish between the check and the commit. Without this, an
+ * A contact's customer link must point at a customer that exists here (and records are never
+ * deleted, so it stays). Without this, an
  * unknown id made the worker wait for "the customer to reach Salesforce" forever, and a malformed
  * id failed with a SQL error (code review finding 10).
  */
@@ -35,10 +35,22 @@ async function validateCustomerLink(tx: Sql, fields: Record<string, string | nul
   const id = fields.customerId;
   if (id === undefined || id === null) return null;
   if (!UUID.test(id)) return 'customerId must be the portal id (uuid) of a customer';
-  const r = await tx.query<{ object_type: string }>(`SELECT object_type FROM records WHERE record_key = $1 FOR SHARE`, [id]);
+  // No lock on the customer: records are never deleted (deletes are out of scope), so it cannot
+  // vanish. A FOR SHARE here made "lock contact, then customer" and could deadlock against a feed
+  // page that locks the customer first, then the contact (review round 3, #9).
+  const r = await tx.query<{ object_type: string }>(`SELECT object_type FROM records WHERE record_key = $1`, [id]);
   if (!r.rows[0]) return `customerId ${id} does not exist`;
   if (r.rows[0].object_type !== 'Customer') return `customerId ${id} is not a customer`;
   return null;
+}
+
+/**
+ * Store the customer link in the form Postgres prints uuids (lower case). Values are compared as
+ * text, so "ABC..." and "abc..." looked different from Salesforce's copy forever, and the worker
+ * re-sent a PATCH that changed nothing, again and again (review round 2, #4).
+ */
+function canonical(fields: Record<string, string | null>): Record<string, string | null> {
+  return typeof fields.customerId === 'string' ? { ...fields, customerId: fields.customerId.toLowerCase() } : fields;
 }
 
 async function applyPortalFields(tx: Sql, recordKey: string, edit: PortalEdit): Promise<Record<string, Outcome>> {
@@ -50,7 +62,7 @@ async function applyPortalFields(tx: Sql, recordKey: string, edit: PortalEdit): 
   const at = toMs(now.rows[0].now);
   const key = `portal:${now.rows[0].seq}`;
   const outcomes: Record<string, Outcome> = {};
-  for (const [field, value] of Object.entries(edit.changedFields)) {
+  for (const [field, value] of Object.entries(canonical(edit.changedFields))) {
     outcomes[field] = await applyChange(tx, {
       recordKey, field, value, actor: edit.editedBy, source: 'portal', changeId: key,
       version: { at, priority: PRIORITY.portal, eventKey: key },

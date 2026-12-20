@@ -21,7 +21,7 @@ export interface WriteOk { id: string; created: boolean; lastModifiedDate: strin
  * prove it still owns its outbox lease and that its plan is still the current one; the pacer wait
  * can be long (a 429 pause), and a lease can expire in it (code review finding 2).
  */
-export type SendGuard = () => Promise<boolean>;
+export type SendGuard = (() => Promise<boolean>) & { ready?: () => boolean };
 
 export interface SalesforceClient {
   upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>, guard?: SendGuard): Promise<CallResult<WriteOk>>;
@@ -75,8 +75,11 @@ export class HttpSalesforceClient implements SalesforceClient {
   }
 
   private async call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, guard?: SendGuard): Promise<CallResult<T>> {
-    await this.pacer.take();
-    if (guard && !(await guard())) return { kind: 'stale' };
+    if (guard) {
+      if (!(await this.pacer.take(guard, guard.ready))) return { kind: 'stale' };
+    } else {
+      await this.pacer.take();
+    }
     this.counters.calls++;
     let res: Response;
     try {
@@ -91,20 +94,19 @@ export class HttpSalesforceClient implements SalesforceClient {
       this.note(true);
       return { kind: 'retryable', error: (e as Error).message };
     }
-    const text = await res.text().catch(() => '');
-    if (res.ok) {
-      this.counters.ok++;
-      this.note(false);
-      return { kind: 'ok', value: (text ? JSON.parse(text) : {}) as T };
-    }
+    // Status-only answers first, from the status line and headers: their meaning does not depend on
+    // the body. A 429 whose body was cut off must still pause everyone for its Retry-After; reading
+    // the body first turned it into a plain retryable error (review round 3, #11).
     if (res.status === 412) {
       this.counters.precondition++;
       this.note(false);
+      void res.body?.cancel().catch(() => undefined);
       return { kind: 'precondition' };
     }
     if (res.status === 429) {
       this.counters.throttled++;
       this.note(true);
+      void res.body?.cancel().catch(() => undefined);
       const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'));
       this.pacer.pause(retryAfterMs); // global: every caller slows down
       return { kind: 'throttled', retryAfterMs };
@@ -112,20 +114,66 @@ export class HttpSalesforceClient implements SalesforceClient {
     if (res.status >= 500 || res.status === 408) {
       this.counters.retryable++;
       this.note(true);
+      void res.body?.cancel().catch(() => undefined);
       return { kind: 'retryable', error: `HTTP ${res.status}` };
+    }
+    // A connection can drop after the status line. A 2xx whose body cannot be read or parsed is an
+    // unknown outcome, not success: it used to become {}, and the feed replay then crashed on the
+    // missing events list (review round 2, #12).
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (!res.ok) {
+        this.counters.rejected++;
+        this.note(false);
+        return { kind: 'rejected', error: `HTTP ${res.status} (body lost)` };
+      }
+      this.counters.retryable++;
+      this.note(true);
+      return { kind: 'retryable', error: `response body lost: ${(e as Error).message}` };
+    }
+    if (res.ok) {
+      let value: unknown;
+      try {
+        value = text ? JSON.parse(text) : {};
+      } catch {
+        this.counters.retryable++;
+        this.note(true);
+        return { kind: 'retryable', error: 'response body is not valid JSON' };
+      }
+      this.counters.ok++;
+      this.note(false);
+      return { kind: 'ok', value: value as T };
     }
     this.counters.rejected++;
     this.note(false);
     return { kind: 'rejected', error: `HTTP ${res.status} ${text.slice(0, 300)}` };
   }
 
-  upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>, guard?: SendGuard) {
-    return this.call<WriteOk>('PATCH', `/sobjects/${type}/Portal_Id__c/${portalId}`, fields, {}, guard);
+  /**
+   * A write "succeeded" only if Salesforce said which record and when. An empty or malformed 200
+   * used to reach the worker as {} and an Invalid Date. The write may have landed, so it is an
+   * unknown outcome, like a timeout (review round 3, #11).
+   */
+  private checkWrite(r: CallResult<WriteOk>): CallResult<WriteOk> {
+    if (r.kind !== 'ok') return r;
+    const v = r.value as Partial<WriteOk> | null;
+    if (!v || typeof v.id !== 'string' || !v.id || typeof v.lastModifiedDate !== 'string' || Number.isNaN(Date.parse(v.lastModifiedDate))) {
+      this.counters.ok--;
+      this.counters.retryable++;
+      return { kind: 'retryable', error: 'write answered 2xx without a record id and modified time' };
+    }
+    return r;
   }
 
-  update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null, guard?: SendGuard) {
+  async upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>, guard?: SendGuard) {
+    return this.checkWrite(await this.call<WriteOk>('PATCH', `/sobjects/${type}/Portal_Id__c/${portalId}`, fields, {}, guard));
+  }
+
+  async update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null, guard?: SendGuard) {
     const headers: Record<string, string> = ifUnmodifiedSince ? { 'if-unmodified-since': ifUnmodifiedSince.toISOString() } : {};
-    return this.call<WriteOk>('PATCH', `/sobjects/${type}/${id}`, fields, headers, guard);
+    return this.checkWrite(await this.call<WriteOk>('PATCH', `/sobjects/${type}/${id}`, fields, headers, guard));
   }
 
   async get(type: ObjectType, id: string): Promise<CallResult<Snapshot>> {

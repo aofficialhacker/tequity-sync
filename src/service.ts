@@ -51,9 +51,26 @@ function p95(values: number[]): number {
   return s[Math.min(s.length - 1, Math.ceil(0.95 * s.length) - 1)];
 }
 
+/** Samples of the last 5 minutes only, filtered when read: after a quiet spell old samples must not linger. */
+function recentInbound(): number[] {
+  const since = Date.now() - 300_000;
+  return inboundTimes.filter((x) => x.t >= since).map((x) => x.ms);
+}
+
 // A page fires only when a condition HOLDS for its window, not on one bad sample (section 11).
+// The age is checked every 5 s by the service itself, not only when someone reads /metrics: two
+// reads a minute apart could otherwise call one minute of trouble what was two short blips.
 const AGE_ALERT_HOLD_MS = 60_000;
 let ageOverSince: number | null = null;
+async function checkAge(): Promise<void> {
+  const r = await db.query<{ age: string | number }>(
+    `SELECT COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(created_at)), 0) AS age
+       FROM outbox WHERE status IN ('pending', 'leased')`);
+  const bad = worker.healthy && Number(r.rows[0].age) > 20;
+  if (!bad) ageOverSince = null;
+  else ageOverSince ??= Date.now();
+}
+setInterval(() => void checkAge().catch(() => undefined), 5000).unref();
 
 async function metrics() {
   const q = await db.query<Record<string, string | number | null>>(`
@@ -70,9 +87,6 @@ async function metrics() {
   const calls = client.counters;
   const win = client.window();
   const age = Number(row.oldest_pending_age_s);
-  const ageBad = worker.healthy && age > 20;
-  if (!ageBad) ageOverSince = null;
-  else ageOverSince ??= Date.now();
   return {
     salesforce_healthy: worker.healthy,
     outbox: { pending: Number(row.pending), leased: Number(row.leased), quarantined: Number(row.quarantined), max_attempts: row.max_attempts === null ? 0 : Number(row.max_attempts) },
@@ -81,7 +95,7 @@ async function metrics() {
     salesforce_failure_rate_5m: win.rate,
     salesforce_calls_5m: win.calls,
     inbound,
-    inbound_p95_ms_5m: p95(inboundTimes.map((x) => x.ms)),
+    inbound_p95_ms_5m: p95(recentInbound()),
     worker: worker.stats,
     old_placeholders: Number(row.old_placeholders),
     feed_replay_id: row.feed_replay_id === null ? 0 : Number(row.feed_replay_id),

@@ -27,14 +27,23 @@ export async function prune(db: Sql, keepDays = 7): Promise<PruneResult> {
  * The old bulk UPDATE hit the unique index on the first such record and rolled back every row.
  */
 export async function replayQuarantine(tx: Sql): Promise<{ requeued: number; retired: number }> {
+  // Lock the affected records first (same lock and order as a portal save), so no save can open a
+  // pending row between "retire" and "re-queue" and break the one-open-row index (review round 2, #11).
+  // Both updates are limited to the records locked here: a row quarantined after this SELECT
+  // belongs to an unlocked record and is left for the next replay (review round 3, #10).
+  const locked = await tx.query<{ record_key: string }>(
+    `SELECT record_key FROM records WHERE record_key IN (SELECT record_key FROM outbox WHERE status = 'quarantined')
+      ORDER BY record_key FOR UPDATE`);
+  const keys = locked.rows.map((r) => r.record_key);
+  if (keys.length === 0) return { requeued: 0, retired: 0 };
   const retired = await tx.query(
     `UPDATE outbox q SET status = 'retired', updated_at = clock_timestamp()
-      WHERE q.status = 'quarantined'
+      WHERE q.status = 'quarantined' AND q.record_key = ANY($1::uuid[])
         AND (EXISTS (SELECT 1 FROM outbox o WHERE o.record_key = q.record_key AND o.status IN ('pending', 'leased'))
              OR EXISTS (SELECT 1 FROM outbox n WHERE n.record_key = q.record_key AND n.status = 'quarantined' AND n.id > q.id))
-      RETURNING id`);
+      RETURNING id`, [keys]);
   const requeued = await tx.query(
     `UPDATE outbox SET status = 'pending', next_attempt_at = clock_timestamp(), attempts = 0, updated_at = clock_timestamp()
-      WHERE status = 'quarantined' RETURNING id`);
+      WHERE status = 'quarantined' AND record_key = ANY($1::uuid[]) RETURNING id`, [keys]);
   return { requeued: requeued.rows.length, retired: retired.rows.length };
 }

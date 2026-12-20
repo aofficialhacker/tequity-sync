@@ -18,6 +18,24 @@ export async function openDb(dataDir?: string): Promise<Db> {
   return db;
 }
 
+/**
+ * Run a transaction again when server Postgres aborts it for a deadlock (40P01) or a serialization
+ * failure (40001). A feed page locks several records in feed order, so it can meet another
+ * transaction locking in another order; Postgres then cancels one of the two. PGlite runs one
+ * transaction at a time and never does. The function must be safe to repeat (it is all one transaction).
+ */
+export async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (i >= attempts || (code !== '40P01' && code !== '40001')) throw e;
+      await new Promise((r) => setTimeout(r, 20 * i + Math.random() * 30));
+    }
+  }
+}
+
 export function toMs(v: unknown): number {
   if (v instanceof Date) return v.getTime();
   return new Date(String(v)).getTime();

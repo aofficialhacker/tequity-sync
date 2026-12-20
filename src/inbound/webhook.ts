@@ -1,5 +1,6 @@
 import type { Db, Sql } from '../db/db.ts';
-import { applyChange, ensureOutbox, observeUnchanged, recordEcho, type Outcome } from '../core/applyChange.ts';
+import { applyChange, ensureOutbox, lockRecord, observeUnchanged, recordEcho, type Outcome } from '../core/applyChange.ts';
+import { observeChangedField } from '../core/threeWay.ts';
 import { INTEGRATION_USER, isObjectType, unknownFields, type ObjectType } from '../core/fields.ts';
 import { PRIORITY } from '../core/order.ts';
 import { verify } from './signature.ts';
@@ -102,18 +103,25 @@ export type PayloadMode = 'changed' | 'full';
 
 export async function applySalesforceEvent(tx: Sql, ev: SfEvent, mode: PayloadMode = 'changed'): Promise<{ recordKey: string; outcomes: Record<string, Outcome> }> {
   const recordKey = await recordForSfId(tx, ev.recordId, ev.objectType, ev.changeType === 'create', ev.portalId);
+  await lockRecord(tx, recordKey);
   const at = Date.parse(ev.occurredAt);
   // R1 tie-break key: the stable changeId, not the delivery id (a redelivery gets a new eventId).
   const key = ev.changeId;
+  // A full-record update cannot say WHICH fields this event changed: a differing field may have
+  // changed earlier (its own webhook delayed or lost). So it is an observation at an unknown time up
+  // to occurredAt, handled like a snapshot (R8), not an edit made at occurredAt by this actor.
+  const fullUpdate = mode === 'full' && ev.changeType !== 'create';
   const outcomes: Record<string, Outcome> = {};
   for (const [field, raw] of Object.entries(ev.changedFields)) {
     let value = raw;
     // Contact -> customer link: Salesforce id on the wire, our record_key inside (placeholder if unknown).
     if (field === 'customerId' && raw !== null) value = await recordForSfId(tx, raw, 'Customer', false);
-    if (mode === 'full' && ev.changeType !== 'create' && (await observeUnchanged(tx, recordKey, field, value, at, key))) {
+    if (fullUpdate && (await observeUnchanged(tx, recordKey, field, value, at, key))) {
       outcomes[field] = 'unchanged';
     } else if (await isEcho(tx, recordKey, field, value, ev.changedBy, at)) {
       outcomes[field] = await recordEcho(tx, { recordKey, field, value, at, actor: ev.changedBy, changeId: ev.changeId, eventKey: key });
+    } else if (fullUpdate) {
+      outcomes[field] = await observeChangedField(tx, { recordKey, field, value, at, actor: ev.changedBy, key: `snapshot:${ev.changeId}` });
     } else {
       outcomes[field] = await applyChange(tx, {
         recordKey, field, value, actor: ev.changedBy, source: 'salesforce', changeId: ev.changeId,
