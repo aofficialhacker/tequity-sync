@@ -26,19 +26,19 @@ The demo starts a **fake Salesforce** and **our service** as two separate proces
    - The same change arrives again under a new `eventId`.
    - A webhook with a forged signature is rejected with 401.
 3. **Out of order.** An older webhook arrives after a newer one. The newer value stays current; the older one is kept in history.
-4. **Loop.** Our own write comes back as a webhook and is not sent again. A field that Salesforce automation set in the same change is still applied.
+4. **Loop.** Our own write comes back as a webhook and is not sent again: exactly one PATCH and one echo row. A field that Salesforce automation set in the same change is still applied, and the baseline agrees, so nothing is re-sent.
 5. **Outage.**
    - Salesforce goes down while portal edits queue up.
-   - The service process is **killed** and restarted; the pending work and its attempt counts survive.
-   - When Salesforce returns, the change feed recovers the webhook that was lost, and only then does the queue drain.
-6. **Rate cap.** With the cap set to 5/s, no rolling second ever holds more than 5 calls, and there are no 429s.
-7. **Race.** A queued portal edit is beaten by a *newer* Salesforce edit. Both sides converge on the Salesforce value, and the stale value is never sent.
-8. **Quarantine.** When Salesforce rejects a value (a validation rule), the work is parked rather than retried forever.
+   - The service process is **killed** and restarted; the pending work and its attempt counts survive, and the new process starts in recovery mode.
+   - When Salesforce returns, the first call is the change-feed read: it recovers the webhook that was lost, and only then does the queue drain. The portal-created customer exists exactly once.
+6. **Rate cap.** With the cap set to 5/s, no rolling second ever holds more than 5 calls, and there are no 429s. Then Salesforce answers one call with a 429 whose `Retry-After` is an HTTP-date: every call pauses, and the create lands once.
+7. **Race.** A queued portal edit is beaten by a *newer* Salesforce edit. Both sides converge on the Salesforce value, and the stale value is never even attempted (0 PATCH calls).
+8. **Quarantine.** When Salesforce rejects a value (a validation rule), the work is parked with Salesforce's error and not retried. After a fix in the portal and a quarantine replay, both sides agree and nothing stays parked.
 
 Process logs go to `data/demo/logs/`. The demo exits non-zero if any scenario fails.
 
 ```
-npm test          # unit tests: ordering, apply rule, three-way compare, pacer
+npm test          # unit tests: ordering, apply rule, three-way compare, pacer, and one regression test per code-review finding
 npm run typecheck
 ```
 
@@ -48,6 +48,7 @@ npm run typecheck
 |---|---|
 | `src/core/` | The rules: `order.ts` (which edit is current), `applyChange.ts` (apply plus history), `threeWay.ts` (snapshot compare), `fields.ts` |
 | `src/db/schema.sql` | Postgres schema. It runs on PGlite (Postgres in WASM) here and unchanged on a Postgres server |
+| `src/db/housekeeping.ts` | Retention pruning (7 days) and the per-record quarantine replay |
 | `src/inbound/` | Webhook endpoint: signature, dedupe, placeholders, echo check |
 | `src/portal/` | Portal API: create, edit, read with history |
 | `src/outbound/` | Worker (outbox leases, recheck, conditional PATCH, retries), pacer, Salesforce client |
@@ -64,4 +65,6 @@ npm run fake-sf      # :4100, sends webhooks to :4000
 npm run service      # :4000, data in ./data/portal, 80 calls/s budget
 ```
 
-Settings come from environment variables: `SF_RATE`, `WORKERS`, `PROBE_MS`, `MAX_BACKOFF_MS`, `FEED_POLL_MS` and `DATA_DIR`. See `src/service.ts`.
+Settings come from environment variables: `SF_RATE`, `WORKERS`, `PROBE_MS`, `MAX_BACKOFF_MS`, `FEED_POLL_MS`, `LEASE_MS`, `HOUSEKEEPING_MS`, `DATA_DIR`, and `WEBHOOK_PAYLOAD` (`changed`, the default, or `full` for webhooks that carry the whole record). See `src/service.ts`.
+
+Operations: `GET /admin/quarantine` lists parked rows with Salesforce's error; `npm run replay-quarantine` re-queues them after a fix.

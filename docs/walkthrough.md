@@ -36,16 +36,18 @@ The order follows the brief: assumptions and open questions, then the diagram, t
 
 ## 7:30–9:30 The arithmetic (design §10–11)
 
-- **Steady state:** 10 edits/s against an 80/s budget, under 1 s typical. A 1,400-call burst clears in 1,400 ÷ 70 = 20 s, which is the paging threshold.
+- **The budget is 76.9 calls/s, not 80:** calls leave at least 13 whole milliseconds apart, and 1000 ÷ 13 = 76.9.
+- **Steady state:** 10 edits/s against that budget, under 1.5 s typical.
+- **Worst case for one edit:** a 1,400 backlog takes 1,400 ÷ 66.9 = 20.9 s, plus a 0.1 s poll, plus a 1 s call at p99, so about 22 s. The 8 s left cover one retry or a 429 pause of up to about 6 s.
 - **The outage:**
   - 6 × 3,600 × 10 = 216,000 queued;
-  - replay 108,000 Salesforce events in about 108 s first;
-  - then (216,000 + 1,080) ÷ 70 = 3,101 s;
-  - **≈ 53.5 min**, or about 43 min with 20% coalescing, and at most about 61 min with conflicts.
+  - replay 108,000 Salesforce events in about 108 s first (109 feed reads: the last, empty one proves the end);
+  - then (216,000 + 1,080) ÷ 66.9 = 3,244 s;
+  - **≈ 55.9 min**, or about 45 min with 20% coalescing, and about 65 min if Salesforce users conflict at full rate the whole time.
 - **Paging:**
-  - oldest pending row over 20 s;
+  - oldest pending row over 20 s for 1 minute;
   - backlog over 1,400;
-  - Salesforce failures over 5% for 5 min.
+  - Salesforce failures over 5% in the last 5 min.
 
 ## 9:30–10:00 Where I pushed back
 
@@ -53,4 +55,8 @@ The order follows the brief: assumptions and open questions, then the diagram, t
 - **Two bugs my own tests found:**
   - the echo check against only the last sent value;
   - the pacer bursting when the event loop ran late.
+- **A second AI review of the finished code** found real holes, and I fixed them with a regression test each. The one I would show:
+  - our write's HTTP response set the baseline, so automation changing a field in the same save could never correct it, and the worker re-sent forever.
+  - Fix: the response is provisional, and a real event at the same time wins.
+- **What I declined from that review:** storing pacer state across restarts. A restart costs at most one burst that Salesforce answers with a 429, which we already honour. Stated as a limit.
 - **If asked to run the demo:** `npm run demo`. Scenarios 2, 3 and 5 are the ones they named.
