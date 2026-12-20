@@ -49,13 +49,18 @@ let seq = 0;
 let down = false;
 let delivery: 'now' | 'hold' = 'now';
 let automation = false;
+// Fault injection: a validation rule that rejects any write touching this field, until switched off.
+let rejectField: string | null = null;
 // Fault injection: the next N admitted calls get a 429 with Retry-After in this form.
 let throttleNext: { count: number; form: 'seconds' | 'date'; seconds: number } = { count: 0, form: 'seconds', seconds: 1 };
 const stats = {
   calls: 0, rejected429: 0, maxPerRollingSecond: 0, recent: [] as number[], byRoute: {} as Record<string, number>,
   webhooksSent: 0, webhooksDropped: 0, apiWrites: 0,
   patchAttempts: 0, // every PATCH that reached us, whatever we answered (200, 412, 400)
-  trace: [] as { t: number; route: string; status: number }[], // every request that reached the API, in order
+  // every request that reached the API, in order of completion: start, end, and for feed reads how many events came back
+  // (for an injected 429: `until` = the moment its Retry-After allows the next call)
+  // (for a feed read: `after` = the cursor asked for, `lastId` = the last replay id returned, `latest` = newest id that exists)
+  trace: [] as { t: number; end: number; route: string; status: number; events?: number; until?: number; after?: number; lastId?: number; latest?: number }[],
 };
 
 function newId(type: ObjectType): string {
@@ -130,6 +135,7 @@ function validate(type: ObjectType, fields: Record<string, unknown>): string | n
   const bad = unknownFields(type, fields);
   if (bad.length) return `unknown fields: ${bad.join(', ')}`;
   if (typeof fields.email === 'string' && !fields.email.includes('@')) return 'FIELD_CUSTOM_VALIDATION_EXCEPTION: email must contain @';
+  if (rejectField && rejectField in fields) return `FIELD_CUSTOM_VALIDATION_EXCEPTION: ${rejectField} is locked by a validation rule`;
   return null;
 }
 
@@ -140,8 +146,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return;
   }
   const route = `${req.method} ${url.pathname.replace(/\/[0-9a-f-]{36}$|\/00[13]\w+$/i, '/:id')}`;
-  const t = Date.now();
-  res.on('finish', () => stats.trace.push({ t, route, status: res.statusCode }));
+  const entry: (typeof stats.trace)[number] = { t: Date.now(), end: 0, route, status: 0 };
+  res.on('finish', () => stats.trace.push({ ...entry, end: Date.now(), status: res.statusCode }));
   if (!admit(route)) return sendJson(res, 429, [{ errorCode: 'REQUEST_LIMIT_EXCEEDED' }], { 'retry-after': '1' });
   if (req.method === 'PATCH') stats.patchAttempts++;
   if (throttleNext.count > 0) {
@@ -150,6 +156,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const ra = throttleNext.form === 'date'
       ? new Date(Date.now() + throttleNext.seconds * 1000).toUTCString() // HTTP-date form, 1 s resolution
       : String(throttleNext.seconds);
+    entry.until = throttleNext.form === 'date' ? Date.parse(ra) : Date.now() + throttleNext.seconds * 1000;
     return sendJson(res, 429, [{ errorCode: 'REQUEST_LIMIT_EXCEEDED' }], { 'retry-after': ra });
   }
   const actor = TOKENS[(req.headers.authorization ?? '').replace(/^Bearer /, '')];
@@ -160,6 +167,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const after = Number(url.searchParams.get('after') ?? 0);
     const limit = Math.min(Number(url.searchParams.get('limit') ?? 1000), 2000);
     const events = changes.filter((c) => c.replayId > after).slice(0, limit);
+    entry.events = events.length;
+    entry.after = after;
+    entry.lastId = events.length ? events[events.length - 1].replayId : after;
+    entry.latest = changes.length;
     return sendJson(res, 200, { events, latestReplayId: changes.length });
   }
   const type = parts[4];
@@ -223,7 +234,8 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       if (typeof body.automation === 'boolean') automation = body.automation;
       if (typeof body.cap === 'number') cap = body.cap;
       if (body.throttleNext) throttleNext = { count: 1, form: 'seconds', seconds: 1, ...body.throttleNext };
-      return sendJson(res, 200, { down, delivery, automation, cap, throttleNext });
+      if ('rejectField' in body) rejectField = typeof body.rejectField === 'string' ? body.rejectField : null;
+      return sendJson(res, 200, { down, delivery, automation, cap, throttleNext, rejectField });
     case 'release': {
       const batch = held.splice(0);
       if (body.order === 'reverse') batch.reverse();
