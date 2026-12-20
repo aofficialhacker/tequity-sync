@@ -6,7 +6,8 @@
 
 import { createServer } from 'node:http';
 import { openDb } from './db/db.ts';
-import { handleWebhook } from './inbound/webhook.ts';
+import { replayQuarantine } from './db/housekeeping.ts';
+import { handleWebhook, type PayloadMode } from './inbound/webhook.ts';
 import { createRecord, editRecord, readRecord } from './portal/portalApi.ts';
 import { Pacer } from './outbound/pacer.ts';
 import { HttpSalesforceClient } from './outbound/salesforceClient.ts';
@@ -19,6 +20,10 @@ const PORT = Number(env('PORT', '4000'));
 const DATA_DIR = env('DATA_DIR', './data/portal');
 const SECRET = env('WEBHOOK_SECRET', 'demo-secret');
 
+// A2: webhooks carry changed fields only. Set WEBHOOK_PAYLOAD=full if the client's webhooks send
+// the whole record; unchanged fields are then compared with the baseline instead of applied.
+const PAYLOAD: PayloadMode = env('WEBHOOK_PAYLOAD', 'changed') === 'full' ? 'full' : 'changed';
+
 const db = await openDb(DATA_DIR);
 const pacer = new Pacer(Number(env('SF_RATE', '80'))); // 80/s under the 100/s cap (R11)
 const client = new HttpSalesforceClient(env('SF_URL', 'http://127.0.0.1:4100'), env('SF_TOKEN', 'integration-token'), pacer);
@@ -29,8 +34,26 @@ const worker = new SyncWorker(db, client, {
   idleMs: Number(env('IDLE_MS', '100')),
   probeMs: Number(env('PROBE_MS', '10000')),
   feedPollMs: Number(env('FEED_POLL_MS', '30000')),
+  housekeepingMs: Number(env('HOUSEKEEPING_MS', '3600000')),
 });
 const inbound = { received: 0, duplicates: 0, rejected: 0 };
+
+// Webhook handling times over the last 5 minutes, for the inbound p95 (design section 11).
+const inboundTimes: { t: number; ms: number }[] = [];
+function noteInbound(ms: number): void {
+  const now = Date.now();
+  inboundTimes.push({ t: now, ms });
+  while (inboundTimes.length && inboundTimes[0].t < now - 300_000) inboundTimes.shift();
+}
+function p95(values: number[]): number {
+  if (!values.length) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.ceil(0.95 * s.length) - 1)];
+}
+
+// A page fires only when a condition HOLDS for its window, not on one bad sample (section 11).
+const AGE_ALERT_HOLD_MS = 60_000;
+let ageOverSince: number | null = null;
 
 async function metrics() {
   const q = await db.query<Record<string, string | number | null>>(`
@@ -45,22 +68,28 @@ async function metrics() {
       (SELECT value FROM sync_state WHERE key = 'feed_replay_id') AS feed_replay_id`);
   const row = q.rows[0];
   const calls = client.counters;
-  const failures = calls.throttled + calls.retryable;
+  const win = client.window();
+  const age = Number(row.oldest_pending_age_s);
+  const ageBad = worker.healthy && age > 20;
+  if (!ageBad) ageOverSince = null;
+  else ageOverSince ??= Date.now();
   return {
     salesforce_healthy: worker.healthy,
     outbox: { pending: Number(row.pending), leased: Number(row.leased), quarantined: Number(row.quarantined), max_attempts: row.max_attempts === null ? 0 : Number(row.max_attempts) },
-    oldest_pending_age_s: Number(row.oldest_pending_age_s),
+    oldest_pending_age_s: age,
     salesforce_calls: calls,
-    salesforce_failure_rate: calls.calls ? failures / calls.calls : 0,
+    salesforce_failure_rate_5m: win.rate,
+    salesforce_calls_5m: win.calls,
     inbound,
+    inbound_p95_ms_5m: p95(inboundTimes.map((x) => x.ms)),
     worker: worker.stats,
     old_placeholders: Number(row.old_placeholders),
     feed_replay_id: row.feed_replay_id === null ? 0 : Number(row.feed_replay_id),
-    // Paging thresholds from design section 11:
+    // Paging rules from design section 11, each with its window:
     alerts: {
-      oldest_pending_over_20s_while_healthy: worker.healthy && Number(row.oldest_pending_age_s) > 20,
+      oldest_pending_over_20s_for_1m_while_healthy: ageOverSince !== null && Date.now() - ageOverSince >= AGE_ALERT_HOLD_MS,
       backlog_over_1400: Number(row.pending) + Number(row.leased) > 1400,
-      failure_rate_over_5pct: calls.calls >= 20 && failures / calls.calls > 0.05,
+      failure_rate_over_5pct_for_5m: win.calls >= 20 && win.rate > 0.05,
     },
   };
 }
@@ -73,7 +102,9 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/webhooks/salesforce') {
       inbound.received++;
-      const r = await handleWebhook(db, await readBody(req), req.headers['x-signature'] as string | undefined, SECRET);
+      const t0 = performance.now();
+      const r = await handleWebhook(db, await readBody(req), req.headers['x-signature'] as string | undefined, SECRET, PAYLOAD);
+      noteInbound(performance.now() - t0);
       if (r.status !== 200) {
         inbound.rejected++;
         return sendJson(res, r.status, { error: r.error });
@@ -99,9 +130,13 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/admin/quarantine/replay') {
       // After someone fixes the data, put parked rows back in the queue (they re-plan from current values).
-      const r = await db.query(`UPDATE outbox SET status = 'pending', next_attempt_at = clock_timestamp(), last_error = NULL
-                                 WHERE status = 'quarantined' RETURNING id`);
-      return sendJson(res, 200, { requeued: r.rows.length });
+      return sendJson(res, 200, await db.transaction((tx) => replayQuarantine(tx)));
+    }
+    if (req.method === 'GET' && url.pathname === '/admin/quarantine') {
+      const r = await db.query(
+        `SELECT id, record_key, status, attempts, last_error, sent_fields, updated_at FROM outbox
+          WHERE status IN ('quarantined', 'retired') ORDER BY id`);
+      return sendJson(res, 200, r.rows);
     }
     if (req.method === 'GET' && url.pathname === '/portal/lookup') {
       const r = await db.query<{ record_key: string }>(`SELECT record_key FROM records WHERE sf_id = $1`, [url.searchParams.get('sfId')]);
@@ -116,7 +151,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  log('service', `listening on ${PORT}; data in ${DATA_DIR}; Salesforce budget ${pacer.ratePerSecond}/s`);
+  log('service', `listening on ${PORT}; data in ${DATA_DIR}; Salesforce budget ${pacer.ratePerSecond}/s; webhook payload: ${PAYLOAD}`);
   worker.start();
 });
 

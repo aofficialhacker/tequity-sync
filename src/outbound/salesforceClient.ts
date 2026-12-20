@@ -11,27 +11,72 @@ export type CallResult<T> =
   | { kind: 'precondition' } // 412: Salesforce changed the record after the version we know
   | { kind: 'throttled'; retryAfterMs: number } // 429
   | { kind: 'retryable'; error: string } // 5xx, timeout, connection refused: unknown outcome, safe to repeat
-  | { kind: 'rejected'; error: string }; // 400/404: will not succeed by retrying -> quarantine
+  | { kind: 'rejected'; error: string } // 400/404: will not succeed by retrying -> quarantine
+  | { kind: 'stale' }; // the caller's guard said no after the pacer wait: nothing was sent
 
 export interface WriteOk { id: string; created: boolean; lastModifiedDate: string }
 
+/**
+ * Runs after the pacer released the call and right before the request leaves. A worker uses it to
+ * prove it still owns its outbox lease and that its plan is still the current one; the pacer wait
+ * can be long (a 429 pause), and a lease can expire in it (code review finding 2).
+ */
+export type SendGuard = () => Promise<boolean>;
+
 export interface SalesforceClient {
-  upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>): Promise<CallResult<WriteOk>>;
-  update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null): Promise<CallResult<WriteOk>>;
+  upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>, guard?: SendGuard): Promise<CallResult<WriteOk>>;
+  update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null, guard?: SendGuard): Promise<CallResult<WriteOk>>;
   get(type: ObjectType, id: string): Promise<CallResult<Snapshot>>;
   changes(afterReplayId: number, limit: number): Promise<CallResult<{ events: (SfEvent & { replayId: number })[]; latestReplayId: number }>>;
 }
 
 export interface CallCounters { calls: number; ok: number; throttled: number; precondition: number; retryable: number; rejected: number }
 
+/**
+ * Retry-After comes in two forms (RFC 9110): delay-seconds ("120") or an HTTP-date
+ * ("Wed, 21 Oct 2026 07:28:00 GMT"). `Number(date)` is NaN, and a NaN pause compared false
+ * everywhere, so callers could wait forever or not at all (code review finding 8).
+ * Missing or unreadable -> 1 s. Clamped to [1 s, 5 min] so a bad header cannot stall the sync.
+ */
+export function parseRetryAfter(header: string | null, now = Date.now()): number {
+  const MIN = 1000;
+  const MAX = 300_000;
+  if (!header) return MIN;
+  const h = header.trim();
+  let ms: number;
+  if (/^\d+(\.\d+)?$/.test(h)) ms = Number(h) * 1000;
+  else {
+    const at = Date.parse(h);
+    ms = Number.isNaN(at) ? MIN : at - now;
+  }
+  return Math.min(MAX, Math.max(MIN, Math.round(ms)));
+}
+
 /** HTTP client for the fake Salesforce. Every call waits for the shared pacer first. */
 export class HttpSalesforceClient implements SalesforceClient {
   readonly counters: CallCounters = { calls: 0, ok: 0, throttled: 0, precondition: 0, retryable: 0, rejected: 0 };
+  /** Calls in the last 5 minutes: time and whether it failed (429 / 5xx / unreachable). For the paging rule. */
+  private readonly recent: { t: number; failed: boolean }[] = [];
 
   constructor(private readonly baseUrl: string, private readonly token: string, readonly pacer: Pacer, private readonly timeoutMs = 10_000) {}
 
-  private async call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<CallResult<T>> {
+  private note(failed: boolean): void {
+    const now = Date.now();
+    this.recent.push({ t: now, failed });
+    while (this.recent.length && this.recent[0].t < now - 300_000) this.recent.shift();
+  }
+
+  /** Failure rate over the last `windowMs` (default 5 min, the paging window in design section 11). */
+  window(windowMs = 300_000): { calls: number; failures: number; rate: number } {
+    const since = Date.now() - windowMs;
+    const inWindow = this.recent.filter((c) => c.t >= since);
+    const failures = inWindow.filter((c) => c.failed).length;
+    return { calls: inWindow.length, failures, rate: inWindow.length ? failures / inWindow.length : 0 };
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, guard?: SendGuard): Promise<CallResult<T>> {
     await this.pacer.take();
+    if (guard && !(await guard())) return { kind: 'stale' };
     this.counters.calls++;
     let res: Response;
     try {
@@ -43,38 +88,44 @@ export class HttpSalesforceClient implements SalesforceClient {
       });
     } catch (e) {
       this.counters.retryable++;
+      this.note(true);
       return { kind: 'retryable', error: (e as Error).message };
     }
     const text = await res.text().catch(() => '');
     if (res.ok) {
       this.counters.ok++;
+      this.note(false);
       return { kind: 'ok', value: (text ? JSON.parse(text) : {}) as T };
     }
     if (res.status === 412) {
       this.counters.precondition++;
+      this.note(false);
       return { kind: 'precondition' };
     }
     if (res.status === 429) {
       this.counters.throttled++;
-      const retryAfterMs = Math.max(1, Number(res.headers.get('retry-after') ?? 1)) * 1000;
+      this.note(true);
+      const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'));
       this.pacer.pause(retryAfterMs); // global: every caller slows down
       return { kind: 'throttled', retryAfterMs };
     }
     if (res.status >= 500 || res.status === 408) {
       this.counters.retryable++;
+      this.note(true);
       return { kind: 'retryable', error: `HTTP ${res.status}` };
     }
     this.counters.rejected++;
+    this.note(false);
     return { kind: 'rejected', error: `HTTP ${res.status} ${text.slice(0, 300)}` };
   }
 
-  upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>) {
-    return this.call<WriteOk>('PATCH', `/sobjects/${type}/Portal_Id__c/${portalId}`, fields);
+  upsertByPortalId(type: ObjectType, portalId: string, fields: Record<string, string | null>, guard?: SendGuard) {
+    return this.call<WriteOk>('PATCH', `/sobjects/${type}/Portal_Id__c/${portalId}`, fields, {}, guard);
   }
 
-  update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null) {
+  update(type: ObjectType, id: string, fields: Record<string, string | null>, ifUnmodifiedSince: Date | null, guard?: SendGuard) {
     const headers: Record<string, string> = ifUnmodifiedSince ? { 'if-unmodified-since': ifUnmodifiedSince.toISOString() } : {};
-    return this.call<WriteOk>('PATCH', `/sobjects/${type}/${id}`, fields, headers);
+    return this.call<WriteOk>('PATCH', `/sobjects/${type}/${id}`, fields, headers, guard);
   }
 
   async get(type: ObjectType, id: string): Promise<CallResult<Snapshot>> {

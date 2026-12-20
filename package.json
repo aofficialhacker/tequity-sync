@@ -9,7 +9,7 @@
   },
   "scripts": {
     "demo": "tsx scripts/demo.ts",
-    "test": "node --import tsx --test test/order.test.ts test/applyChange.test.ts test/threeWay.test.ts test/pacer.test.ts",
+    "test": "node --import tsx --test test/order.test.ts test/applyChange.test.ts test/threeWay.test.ts test/pacer.test.ts test/reviewFixes.test.ts",
     "typecheck": "tsc --noEmit",
     "service": "tsx src/service.ts",
     "fake-sf": "tsx src/fake-salesforce/server.ts",

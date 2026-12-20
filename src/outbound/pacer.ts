@@ -40,6 +40,7 @@ export class Pacer {
 
   /** Salesforce said slow down (429 Retry-After): pause every caller, keep the work. */
   pause(ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0) return; // a NaN here used to poison every later wait
     this.pausedUntil = Math.max(this.pausedUntil, Date.now() + ms);
   }
 

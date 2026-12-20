@@ -1,5 +1,5 @@
 import type { Db, Sql } from '../db/db.ts';
-import { applyChange, ensureOutbox, recordEcho, type Outcome } from '../core/applyChange.ts';
+import { applyChange, ensureOutbox, observeUnchanged, recordEcho, type Outcome } from '../core/applyChange.ts';
 import { INTEGRATION_USER, isObjectType, unknownFields, type ObjectType } from '../core/fields.ts';
 import { PRIORITY } from '../core/order.ts';
 import { verify } from './signature.ts';
@@ -71,29 +71,53 @@ export async function recordForSfId(tx: Sql, sfId: string, objectType: ObjectTyp
   return r.rows[0].record_key;
 }
 
-async function isEcho(tx: Sql, recordKey: string, field: string, value: string | null, changedBy: string): Promise<boolean> {
+// An echo must be a value we really sent, sent close to the event's time. Our send time is taken
+// just before the HTTPS call and occurredAt is Salesforce's commit time, so:
+//   occurredAt - (call timeout 10 s + clock skew 1 s, A6)  <=  sent_at  <=  occurredAt + skew
+// The window bounds the case "automation later restores a value we once sent": outside these
+// seconds it is applied as a real Salesforce change. Inside them it is still taken for an echo
+// (a stated limit: real Salesforce returns no change id on the write response to match exactly).
+export const ECHO_WINDOW_BEFORE_MS = 15_000;
+export const ECHO_WINDOW_AFTER_MS = 2_000;
+
+async function isEcho(tx: Sql, recordKey: string, field: string, value: string | null, changedBy: string, at: number): Promise<boolean> {
   if (changedBy !== INTEGRATION_USER) return false;
   const r = await tx.query(
-    `SELECT 1 FROM outbound_sends WHERE record_key = $1 AND field = $2 AND value IS NOT DISTINCT FROM $3 LIMIT 1`,
-    [recordKey, field, value],
+    `SELECT 1 FROM outbound_sends
+      WHERE record_key = $1 AND field = $2 AND value IS NOT DISTINCT FROM $3 AND status = 'sent'
+        AND sent_at BETWEEN $4::timestamptz - ($5 || ' milliseconds')::interval
+                        AND $4::timestamptz + ($6 || ' milliseconds')::interval
+      LIMIT 1`,
+    [recordKey, field, value, new Date(at), String(ECHO_WINDOW_BEFORE_MS), String(ECHO_WINDOW_AFTER_MS)],
   );
   return r.rows.length > 0;
 }
 
-export async function applySalesforceEvent(tx: Sql, ev: SfEvent): Promise<{ recordKey: string; outcomes: Record<string, Outcome> }> {
+/**
+ * 'changed' (A2, the default): a webhook lists only the fields that changed.
+ * 'full': it carries the whole record; fields equal to what Salesforce already held are not edits.
+ * The change feed is always 'changed'.
+ */
+export type PayloadMode = 'changed' | 'full';
+
+export async function applySalesforceEvent(tx: Sql, ev: SfEvent, mode: PayloadMode = 'changed'): Promise<{ recordKey: string; outcomes: Record<string, Outcome> }> {
   const recordKey = await recordForSfId(tx, ev.recordId, ev.objectType, ev.changeType === 'create', ev.portalId);
   const at = Date.parse(ev.occurredAt);
+  // R1 tie-break key: the stable changeId, not the delivery id (a redelivery gets a new eventId).
+  const key = ev.changeId;
   const outcomes: Record<string, Outcome> = {};
   for (const [field, raw] of Object.entries(ev.changedFields)) {
     let value = raw;
     // Contact -> customer link: Salesforce id on the wire, our record_key inside (placeholder if unknown).
     if (field === 'customerId' && raw !== null) value = await recordForSfId(tx, raw, 'Customer', false);
-    if (await isEcho(tx, recordKey, field, value, ev.changedBy)) {
-      outcomes[field] = await recordEcho(tx, { recordKey, field, value, at, actor: ev.changedBy, changeId: ev.changeId, eventKey: ev.eventId });
+    if (mode === 'full' && ev.changeType !== 'create' && (await observeUnchanged(tx, recordKey, field, value, at, key))) {
+      outcomes[field] = 'unchanged';
+    } else if (await isEcho(tx, recordKey, field, value, ev.changedBy, at)) {
+      outcomes[field] = await recordEcho(tx, { recordKey, field, value, at, actor: ev.changedBy, changeId: ev.changeId, eventKey: key });
     } else {
       outcomes[field] = await applyChange(tx, {
         recordKey, field, value, actor: ev.changedBy, source: 'salesforce', changeId: ev.changeId,
-        version: { at, priority: PRIORITY.salesforce, eventKey: ev.eventId },
+        version: { at, priority: PRIORITY.salesforce, eventKey: key },
       });
     }
   }
@@ -110,7 +134,7 @@ export type WebhookResult =
   | { status: 200; duplicate: true }
   | { status: 200; duplicate: false; recordKey: string; outcomes: Record<string, Outcome> };
 
-export async function handleWebhook(db: Db, rawBody: Buffer, signature: string | undefined, secret: string): Promise<WebhookResult> {
+export async function handleWebhook(db: Db, rawBody: Buffer, signature: string | undefined, secret: string, mode: PayloadMode = 'changed'): Promise<WebhookResult> {
   if (!verify(rawBody, signature, secret)) return { status: 401, error: 'bad signature' };
   let parsed: unknown;
   try {
@@ -126,7 +150,7 @@ export async function handleWebhook(db: Db, rawBody: Buffer, signature: string |
       [ev.eventId],
     );
     if (fresh.rows.length === 0) return { status: 200 as const, duplicate: true as const };
-    const r = await applySalesforceEvent(tx, ev);
+    const r = await applySalesforceEvent(tx, ev, mode);
     return { status: 200 as const, duplicate: false as const, ...r };
   });
 }
