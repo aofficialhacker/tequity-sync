@@ -176,14 +176,21 @@ await scenario('4. Loop: our own update comes back and is not sent again; an aut
     const r = await portalRecord(contactKey);
     return fieldOf(r, 'owner') === 'auto.router@client.example' ? r : null;
   });
+  await outboxDrained();
   await sleep(1500); // give a loop time to show itself
   const stats = await sf('stats');
-  const city = rec.fields.find((f: any) => f.field === 'city');
+  const after = await portalRecord(contactKey);
+  const city = after.fields.find((f: any) => f.field === 'city');
+  const owner = after.fields.find((f: any) => f.field === 'owner');
+  const echoes = after.history.filter((h: any) => h.field === 'city' && h.value === 'Kochi' && h.outcome === 'echo').length;
   await sf('mode', { automation: false });
+  check(stats.patchAttempts === 1, `exactly one PATCH attempt expected, got ${stats.patchAttempts}`);
   check(stats.apiWrites === 1, `exactly one write to Salesforce expected, got ${stats.apiWrites}`);
+  check(echoes === 1, `exactly one echo row for Kochi expected, got ${echoes}`);
   check(city.cur_actor === 'finance.user@client.example', `city author must stay the finance user, got ${city.cur_actor}`);
-  check(rec.history.some((h: any) => h.field === 'city' && h.value === 'Kochi' && h.outcome === 'echo'), 'echo should be recorded once');
-  return '1 write to Salesforce in total; echo recorded, not re-sent; automation-set owner applied in the portal';
+  check(owner.value === 'auto.router@client.example' && owner.sf_value === 'auto.router@client.example', 'portal and baseline must hold the automation owner');
+  check(rec.history.some((h: any) => h.field === 'owner' && h.value === 'auto.router@client.example' && h.outcome === 'applied'), 'automation owner applied as a Salesforce change');
+  return '1 PATCH in total; exactly 1 echo row, not re-sent; automation-set owner applied and the baseline agrees (no re-send loop)';
 });
 
 let acmeKey = '';
@@ -203,6 +210,8 @@ await scenario('5. 6-hour outage in miniature: Salesforce down, portal edits que
   const m2 = await metrics();
   check(m2.outbox.pending + m2.outbox.leased >= 2, `pending calls must survive the restart, found ${m2.outbox.pending + m2.outbox.leased}`);
   check(m2.outbox.max_attempts >= 1, 'attempt count must survive the restart');
+  check(!m2.salesforce_healthy, 'a restarted service must start in recovery mode, not draining');
+  await sf('reset-stats');
   await sf('mode', { down: false });
   await outboxDrained();
   const sfContact = await sf(`record/${contactSf}`);
@@ -211,13 +220,18 @@ await scenario('5. 6-hour outage in miniature: Salesforce down, portal edits que
     const r = await portalRecord(contactKey);
     return fieldOf(r, 'phone') === '+913333333333' ? r : null;
   });
+  const trace: { route: string }[] = (await sf('stats')).trace;
+  const firstFeed = trace.findIndex((x) => x.route.startsWith('GET') && x.route.endsWith('/changes'));
+  const firstPatch = trace.findIndex((x) => x.route.startsWith('PATCH'));
   check(sfContact.fields.city === 'Goa', `Salesforce city should be Goa, got ${sfContact.fields.city}`);
   check(acme.fields.name === 'Acme Traders', 'portal-created customer should exist in Salesforce');
+  check(acme.count === 1, `Acme must exist exactly once in Salesforce, found ${acme.count}`);
+  check(firstFeed === 0 && firstPatch > firstFeed, `the first call after the outage must be the feed replay, before any write (trace: ${trace.slice(0, 4).map((x) => x.route).join(', ')})`);
   check(fieldOf(rec, 'city') === 'Goa', 'portal city should be Goa');
-  return `before kill: ${m1.outbox.pending + m1.outbox.leased} open rows, after restart: ${m2.outbox.pending + m2.outbox.leased} (attempts kept); after recovery: city=Goa in Salesforce, Acme created once, lost webhook recovered from the feed`;
+  return `before kill: ${m1.outbox.pending + m1.outbox.leased} open rows, after restart: ${m2.outbox.pending + m2.outbox.leased} (attempts kept, recovery mode); first call after the outage = feed replay, then writes; city=Goa in Salesforce, Acme exactly once, lost webhook recovered from the feed`;
 });
 
-await scenario('6. Rate cap: the code enforces the cap it is given (5/s here); no rolling second above it, no 429s', async () => {
+await scenario('6. Rate cap: the code enforces the cap it is given (5/s here); no rolling second above it; a 429 pauses every call', async () => {
   service.kill('SIGKILL');
   await sleep(500);
   service = startService(5);
@@ -229,12 +243,25 @@ await scenario('6. Rate cap: the code enforces the cap it is given (5/s here); n
   await outboxDrained();
   const took = (Date.now() - t0) / 1000;
   const stats = await sf('stats');
-  await sf('mode', { cap: 100 });
   check(stats.apiWrites === 15, `15 creates expected, got ${stats.apiWrites}`);
   check(stats.maxPerRollingSecond <= 5, `max calls in a rolling second was ${stats.maxPerRollingSecond}`);
   check(stats.rejected429 === 0, `429s seen: ${stats.rejected429}`);
   check(took >= 14 / 5, `15 calls at 5/s need >= 2.8 s, took ${took.toFixed(1)} s`);
-  return `15 calls in ${took.toFixed(1)} s, max ${stats.maxPerRollingSecond} in any rolling second, 0 x 429`;
+
+  // Salesforce answers one call with 429 and Retry-After as an HTTP-date (the form that used to give NaN).
+  await sf('reset-stats');
+  await sf('mode', { throttleNext: { count: 1, form: 'date', seconds: 2 } });
+  const extra = await portalCreate('Customer', { name: 'After 429', status: 'Prospect', owner: 'cs.user@client.example' });
+  await outboxDrained();
+  const s2 = await sf('stats');
+  await sf('mode', { cap: 100 });
+  const trace: { t: number; status: number }[] = s2.trace;
+  const i429 = trace.findIndex((x) => x.status === 429);
+  const gap = i429 >= 0 && trace[i429 + 1] ? trace[i429 + 1].t - trace[i429].t : -1;
+  check(i429 >= 0, 'the injected 429 should have been hit');
+  check(gap >= 900, `after a 429 with an HTTP-date Retry-After (1-2 s), the next call must wait; it came after ${gap} ms`);
+  check((await sf(`find?portalId=${extra}`))?.count === 1, 'the throttled create must land exactly once after the pause');
+  return `15 calls in ${took.toFixed(1)} s, max ${stats.maxPerRollingSecond} in any rolling second, 0 x 429; an injected 429 (HTTP-date Retry-After) paused all calls for ${gap} ms, then the create landed once`;
 });
 
 await scenario('7. Race: a queued portal edit is beaten by a NEWER Salesforce edit; both sides converge on the Salesforce value', async () => {
@@ -256,18 +283,28 @@ await scenario('7. Race: a queued portal edit is beaten by a NEWER Salesforce ed
   const stats = await sf('stats');
   check(fieldOf(rec, 'city') === 'Indore', `portal city should be Indore, got ${fieldOf(rec, 'city')}`);
   check(sfCity === 'Indore', `Salesforce city should be Indore, got ${sfCity}`);
-  check(stats.apiWrites === 0, `the stale Surat must never be sent, saw ${stats.apiWrites} writes`);
+  check(stats.patchAttempts === 0, `the stale Surat must never even be attempted, saw ${stats.patchAttempts} PATCH attempts`);
   check(rec.history.some((h: any) => h.field === 'city' && h.value === 'Surat' && h.actor === 'finance.user@client.example'), 'Surat edit must stay in history');
-  return 'both sides = Indore; the stale queued value was never sent (0 writes); the Surat edit is kept in history';
+  return 'both sides = Indore; the stale queued value was never attempted (0 PATCH calls); the Surat edit is kept in history';
 });
 
-await scenario('8. Quarantine: Salesforce rejects a portal edit (validation rule); it is parked, not retried forever', async () => {
+await scenario('8. Quarantine: Salesforce rejects a portal edit (validation rule); it is parked, not retried; a fix + replay converges', async () => {
   await portalEdit(contactKey, { email: 'not-an-email' });
-  const m = await waitFor('row quarantined', async () => {
-    const x = await metrics();
-    return x.outbox.quarantined >= 1 ? x : null;
-  });
-  return `${m.outbox.quarantined} row quarantined with Salesforce's error kept; npm run replay-quarantine re-queues after a fix`;
+  await waitFor('row quarantined', async () => (await metrics()).outbox.quarantined >= 1);
+  const parked = (await http('GET', `${SVC}/admin/quarantine`)).body.find((r: any) => r.status === 'quarantined');
+  check(/email must contain @/.test(parked?.last_error ?? ''), `Salesforce's error must be stored, got: ${parked?.last_error}`);
+  const before = (await sf('stats')).patchAttempts;
+  await sleep(1500);
+  check((await sf('stats')).patchAttempts === before, 'a quarantined row must not be retried');
+  // Someone fixes the data in the portal, then an operator replays the quarantine.
+  await portalEdit(contactKey, { email: 'asha.rao@client.example' });
+  await waitFor('Salesforce has the fixed email', async () => (await sf(`record/${contactSf}`)).fields.email === 'asha.rao@client.example');
+  const replay = (await http('POST', `${SVC}/admin/quarantine/replay`)).body;
+  await outboxDrained();
+  const m = await metrics();
+  check(m.outbox.quarantined === 0, `nothing should stay quarantined after the replay, found ${m.outbox.quarantined}`);
+  check(fieldOf(await portalRecord(contactKey), 'email') === 'asha.rao@client.example', 'portal keeps the fixed email');
+  return `parked with "${parked.last_error.slice(0, 60)}..."; 0 retries while parked; after the fix: Salesforce updated, replay ${JSON.stringify(replay)}, 0 left in quarantine`;
 });
 
 // ---------- summary ----------

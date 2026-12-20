@@ -49,7 +49,14 @@ let seq = 0;
 let down = false;
 let delivery: 'now' | 'hold' = 'now';
 let automation = false;
-const stats = { calls: 0, rejected429: 0, maxPerRollingSecond: 0, recent: [] as number[], byRoute: {} as Record<string, number>, webhooksSent: 0, webhooksDropped: 0, apiWrites: 0 };
+// Fault injection: the next N admitted calls get a 429 with Retry-After in this form.
+let throttleNext: { count: number; form: 'seconds' | 'date'; seconds: number } = { count: 0, form: 'seconds', seconds: 1 };
+const stats = {
+  calls: 0, rejected429: 0, maxPerRollingSecond: 0, recent: [] as number[], byRoute: {} as Record<string, number>,
+  webhooksSent: 0, webhooksDropped: 0, apiWrites: 0,
+  patchAttempts: 0, // every PATCH that reached us, whatever we answered (200, 412, 400)
+  trace: [] as { t: number; route: string; status: number }[], // every request that reached the API, in order
+};
 
 function newId(type: ObjectType): string {
   return (type === 'Contact' ? '003' : '001') + String(++seq).padStart(12, '0');
@@ -133,7 +140,18 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return;
   }
   const route = `${req.method} ${url.pathname.replace(/\/[0-9a-f-]{36}$|\/00[13]\w+$/i, '/:id')}`;
+  const t = Date.now();
+  res.on('finish', () => stats.trace.push({ t, route, status: res.statusCode }));
   if (!admit(route)) return sendJson(res, 429, [{ errorCode: 'REQUEST_LIMIT_EXCEEDED' }], { 'retry-after': '1' });
+  if (req.method === 'PATCH') stats.patchAttempts++;
+  if (throttleNext.count > 0) {
+    throttleNext.count--;
+    stats.rejected429++;
+    const ra = throttleNext.form === 'date'
+      ? new Date(Date.now() + throttleNext.seconds * 1000).toUTCString() // HTTP-date form, 1 s resolution
+      : String(throttleNext.seconds);
+    return sendJson(res, 429, [{ errorCode: 'REQUEST_LIMIT_EXCEEDED' }], { 'retry-after': ra });
+  }
   const actor = TOKENS[(req.headers.authorization ?? '').replace(/^Bearer /, '')];
   if (!actor) return sendJson(res, 401, [{ errorCode: 'INVALID_SESSION_ID' }]);
 
@@ -204,7 +222,8 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       if (body.delivery === 'now' || body.delivery === 'hold') delivery = body.delivery;
       if (typeof body.automation === 'boolean') automation = body.automation;
       if (typeof body.cap === 'number') cap = body.cap;
-      return sendJson(res, 200, { down, delivery, automation, cap });
+      if (body.throttleNext) throttleNext = { count: 1, form: 'seconds', seconds: 1, ...body.throttleNext };
+      return sendJson(res, 200, { down, delivery, automation, cap, throttleNext });
     case 'release': {
       const batch = held.splice(0);
       if (body.order === 'reverse') batch.reverse();
@@ -220,7 +239,7 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     case 'stats':
       return sendJson(res, 200, { ...stats, recent: undefined, cap, down, heldCount: held.length, changeCount: changes.length });
     case 'reset-stats':
-      Object.assign(stats, { calls: 0, rejected429: 0, maxPerRollingSecond: 0, recent: [], byRoute: {}, webhooksSent: 0, webhooksDropped: 0, apiWrites: 0 });
+      Object.assign(stats, { calls: 0, rejected429: 0, maxPerRollingSecond: 0, recent: [], byRoute: {}, webhooksSent: 0, webhooksDropped: 0, apiWrites: 0, patchAttempts: 0, trace: [] });
       return sendJson(res, 200, { ok: true });
     default: {
       if (action.startsWith('record/')) {
@@ -228,8 +247,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
         return rec ? sendJson(res, 200, { ...rec, lastModifiedDate: new Date(rec.lastModifiedDate).toISOString() }) : sendJson(res, 404, {});
       }
       if (action === 'find') {
-        const rec = [...records.values()].find((r) => r.portalId === url.searchParams.get('portalId'));
-        return rec ? sendJson(res, 200, { ...rec, lastModifiedDate: new Date(rec.lastModifiedDate).toISOString() }) : sendJson(res, 404, {});
+        const all = [...records.values()].filter((r) => r.portalId === url.searchParams.get('portalId'));
+        const rec = all[0];
+        return rec ? sendJson(res, 200, { ...rec, count: all.length, lastModifiedDate: new Date(rec.lastModifiedDate).toISOString() }) : sendJson(res, 404, {});
       }
       return sendJson(res, 404, { error: 'unknown control action' });
     }
