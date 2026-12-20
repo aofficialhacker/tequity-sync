@@ -1,5 +1,6 @@
 node_modules/
 data/
 *.log
+!docs/chat-history/**/*.log
 .env
 *.bundle

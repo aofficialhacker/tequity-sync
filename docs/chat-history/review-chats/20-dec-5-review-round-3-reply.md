@@ -1,0 +1,23 @@
+**Verdict — 6 major, 4 minor.** I would fix the first six before submission. This was a read-only review of the working tree against HEAD. I did not rerun the tests or demo.
+
+1. **Major — `src/outbound/pacer.ts:53–60`, `src/outbound/worker.ts:296–298` (#6, #12).** The early guard reopens the race you just fixed. At 5/s, a guard succeeds at 105 ms, another request fails at 150 ms and opens the breaker, and the approved PATCH leaves at 204 ms without another health check. A portal correction can slip into the same gap. Revalidate immediately before release, including generation and plan freshness. Recalculate throughput if that costs another transaction.
+
+2. **Major — `src/outbound/worker.ts:297,329`, `src/inbound/webhook.ts:87–91` (#7).** An unsent value can still count as an echo. The first guard marks it `sent`, a concurrent 429 pauses the turn, and a delayed automation webhook matching that value arrives during the pause. It is permanently recorded as an echo. The second guard refuses and marks the attempt failed too late. Keep early checks read-only and mark sends during final dispatch.
+
+3. **Major — `src/core/applyChange.ts:260–270`, `src/outbound/worker.ts:375` (#4).** Salesforce holds A, rejects B, and finance restores A. The empty diff returns immediately, leaving B quarantined. The validation rule is lifted and finance enters B again. The old rejection suppresses this fresh edit because no successful write occurred between them. Retire obsolete quarantines when the record converges without a write too.
+
+4. **Major — `src/core/applyChange.ts:120–121,145–151` (#13).** A snapshot shows B at 11:00. Salesforce changes to C at 11:10 and back to B at 11:20. A full webhook at 11:30 repeats B and preserves `snap_key`. When the feed catches up, the 11:20 event can replace the attribution of the **11:00 snapshot**. Require the explaining event to predate or equal the original snapshot time. Track subsequent attribution separately.
+
+5. **Major — `src/catchup/replay.ts:13,43`, `src/fake-salesforce/server.ts:167` (#15).** Set `FEED_PAGE_SIZE=3000` with 5,000 outstanding events. The fake caps its response at 2,000. Replay mistakes that short page for completion and opens the outbound gate with 3,000 events outstanding. Validate the setting against the server limit and use `latestReplayId` to establish completion.
+
+6. **Major — `src/outbound/worker.ts:284–287` (#8).** PGlite serialises transactions before executing their callbacks. A large feed transaction can therefore block the guard for seconds before `SET LOCAL lock_timeout` even executes, holding every pacer caller behind it. The SQL setting is valid, but the advertised bound in design line 215 does not hold here. Bound transaction admission with cancellation, or explicitly document this PGlite limitation.
+
+7. **Minor — `src/outbound/worker.ts:363` (#1).** The no-op branch changes `sf_value` but leaves `sf_at` and `sf_key` behind. A delayed intermediate Salesforce event can therefore replace a baseline confirmed by a later no-op response and trigger another unnecessary PATCH. Stamp the confirmed baseline with the returned time and clear the obsolete key.
+
+8. **Minor — `scripts/demo.ts:239–246` (#15).** Demo 5 can pass with a skipped middle page. Earlier changes already arrived through webhooks, and the lost phone edit is on the final page. Two reads, including the final short read, satisfy both assertions. Record requested cursors and returned replay IDs, then assert contiguous coverage through the recovery checkpoint.
+
+9. **Minor — `scripts/demo.ts:287–288` (#15).** Demo 6 permits a request 20 ms before the advertised deadline. Both timestamps come from the fake's clock. A broken implementation consistently releasing 15 ms early passes. Require `next.t >= hit.until` and test a 429 arriving while a guard is running.
+
+10. **Minor — `test/reviewFixes.test.ts:33–66`, `scripts/demo.ts:171–201` (#1).** Both checks pass if the worker's entire no-op branch is deleted. They exercise changed writes and provisional baselines. Add worker tests returning an unchanged modstamp, with and without a newer intervening Salesforce event, and assert the resulting baseline and PATCH count.
+
+**What is good:** The parked-set comparison, fenced create timestamp, status-first HTTP handling and scoped quarantine replay are sound improvements. The strengthened A→B→C→B test checks the important intermediate states. I found no ordinary early-slot release or skipped active 429 pause in the pacer's timing loop itself.

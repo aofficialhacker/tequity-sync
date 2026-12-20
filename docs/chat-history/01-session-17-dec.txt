@@ -1,0 +1,3020 @@
+
+
+❯ now lets focus on the tequity assignment we have to build , this is the doc : 
+  "C:\Users\visha\Downloads\Round1-Problem Statement.html"                      
+  ⎿  17 skills available
+
+  Read 1 file (ctrl+o to expand)
+
+∷ Interrupted · What should Claude do instead?
+
+❯ it will be good if you convert this into a .md file                           
+
+● Write(C:\Users\visha\Downloads\Round1-Problem Statement.md)
+  ⎿  Wrote 232 lines to C:\Users\visha\Downloads\Round1-Problem 
+     Statement.md
+      1 # Two-way sync of customer and contact records
+      2 
+      3 Tequity builds software for clients. This is the Round 1 exercise
+        .
+      4 
+      5 Plan on about 4 hours. Most of that time is the design.
+      6 
+      7 Send the deliverables on the calendar thread within 24 hours of r
+        eceiving this assignment, or before your interview call, whicheve
+        r is earlier.
+     … +225 lines (ctrl+o to expand)
+
+● I've converted the problem statement to Markdown and saved it next to the
+  original: C:\Users\visha\Downloads\Round1-Problem Statement.md
+
+  All the wording is kept exactly as in the HTML. Only the page styling and
+  scripts were dropped. The ASCII diagram and the two sample JSON payloads are
+  in code blocks.
+
+  The parts that decide the grade:
+  - Due: Fri 18 Dec, 4:30 PM IST. Reply All on the calendar thread.
+  - Send three things: the design doc (12-section outline), the full unedited AI
+    chats, and a git repo with real commits. The TypeScript demo is optional.
+  - Four rules must be specific: what happens on a duplicate webhook, on an
+    out-of-order webhook, on a sync loop, and during the 6-hour outage (with the
+    drain time worked out in minutes).
+  - They want to see you push back on the AI. The chats are graded on how you
+    prompt it and where you disagree with it, not only on the final doc.
+
+  ✶ Insight ─────────────────────────────────────
+  - This chat counts as part of the submission. They want every chat used for
+    the task, unedited. So do the design thinking in your own words and ask me
+    pointed questions. Don't say "write the design for me", because they will
+    read that prompt.
+  - Several answers in the brief are deliberately left open. Examples: the peak
+    edit rate, whether a webhook carries only changed fields or the full record,
+    and where a portal edit's timestamp comes from. They are graded on whether
+    you state an assumption plus "what changes if the answer is the other way".
+  - The outage arithmetic is a simple division, so pick numbers you can defend.
+    For example, if you assume 20 edits/s peak, 6 h × 3,600 s × 20 = 432,000
+    queued calls. Running at 80 req/s (under the 100 cap) with 20/s still
+    arriving leaves 60/s for the backlog, and 432,000 ÷ 60 = 7,200 s = 120 
+    minutes.
+    ─────────────────────────────────────────────────
+
+  My suggestion for how to proceed:
+  1. Start a fresh repo (e.g. D:\tequity-sync) and a fresh chat dedicated to
+     this task, so the submitted history is clean and on-topic.
+  2. Commit the brief first, then the assumptions and questions, then the
+     subproblem order. Then write one section per rule, committing after each
+     with a message that says what you decided.
+  3. Add the small TS demo only if time allows. It needs a fake CRM, a durable
+     outbox, a rate limiter and the four checks.
+
+  Do you want to start the repo and the assumptions section now? If yes, I'd
+  begin by asking you the five open questions one at a time, so the decisions in
+  the chat are yours.
+
+✻ Sautéed for 40s · done 8:43 PM
+
+❯ whatever we are doing create inside this folder i have made for the project : 
+  D:\FREELANCING PROJECT 2\Tequity Project                                      
+
+● PowerShell(Get-ChildItem -Force "D:\FREELANCING PROJECT 2\Tequity Project" |
+            Select-Object Mode, Length, LastWriteTime, Name)
+  ⎿  (No output)
+
+● The folder is empty. I'll put the brief there in its own docs\ subfolder.
+
+● PowerShell(New-Item -ItemType Directory -Force "D:\FREELANCING PROJECT
+            2\Tequity Project\docs" | Out-Null; Move-Item
+            "C:\Users\visha\Downloads\Round1-Problem Statement.md"…)
+  ⎿  FullName                                                           Len
+     gth
+     --------                                                           ---
+     … +5 lines (ctrl+o to expand)
+
+● I moved the brief into the project folder:
+
+  D:\FREELANCING PROJECT 2\Tequity Project\docs\problem-statement.md
+
+  The original HTML is still in Downloads. Only the .md copy moved.
+
+  Before we write anything else, one important point: don't submit this chat as
+  your AI history. It's full of job-hunt material (CTC figures, other companies,
+  recruiters, your Mandelbulb prep), and Tequity will read every line of what
+  you send.
+
+  So the cleanest setup is:
+
+  1. Start a new Claude Code session inside the project folder:
+  cd "D:\FREELANCING PROJECT 2\Tequity Project"
+  claude
+     Everything in that session is about Tequity only, so you can submit it
+     unedited, as they ask.
+  2. In that session, the first steps are:
+     - git init, then a first commit of the brief ("Add the Round 1 brief").
+     - A docs/design.md skeleton with the 12 sections from their outline.
+     - Your answers to the 5 open questions, which become the Assumptions
+       section, committed separately.
+  3. To export the chat at the end: the session is saved as a .jsonl under
+     C:\Users\visha\.claude\projects\D--FREELANCING-PROJECT-2-Tequity-Project\.
+     I can turn that into a readable chat-history.md for the submission without
+     editing anything.
+
+  A good opening prompt in the new session is something like: "Read 
+  docs/problem-statement.md. Before designing anything, list what's ambiguous 
+  and ask me one question at a time." That gives them a strong first prompt to
+  read.
+
+  ✶ Insight ─────────────────────────────────────
+  - Claude Code stores sessions per working folder. Starting claude inside
+    Tequity Project gives the submission its own clean transcript file, separate
+    from the finqy one.
+  - Git commits stay under your name (aofficialhacker) with no AI trailer, per
+    your standing rule. The AI's part shows only through the chat history they
+    asked for, which keeps the two deliverables clearly separate.
+    ─────────────────────────────────────────────────
+
+  If you'd rather continue here anyway, tell me and I'll git init and make the
+  first commit in that folder now.
+
+✻ Churned for 20s · done 8:44 PM
+
+❯ now we will build the real system which the requirement states, even if it    
+  states fake things we will build it for real                                  
+
+● PowerShell(node --version; npm --version; git --version; Get-Command docker
+            -ErrorAction SilentlyContinue | Select-Object -ExpandProperty
+            Source; Get-Command psql -ErrorAc…)
+  ⎿  v22.17.0
+     11.5.2
+     git version 2.48.1.windows.1
+     … +2 lines (ctrl+o to expand)
+● Declined to answer Claude's questions:
+  ⎿  · When you say "build it for real", which Salesforce should the system talk
+     to? The brief says the demo must call a fake CRM you write yourself, and 
+     must run with just `npm install` plus one command. (Realistic fake + 
+     adapter (Recommended) / Real Salesforce dev org too / Real Salesforce only)
+     · Which Postgres should the system use? The brief says the program must 
+     'run with Node.js alone'. (PGlite (embedded Postgres) (Recommended) / 
+     Docker Postgres / Both, switchable)
+     · Where should the AI chat history you submit come from? This current chat 
+     contains job-hunt details (CTC, other companies, prep notes), and Tequity 
+     will read every line unedited. (New session in project folder (Recommended)
+     / Continue in this session)
+
+❯ ok lets continue with fake what is mentioned                                  
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Invalid tool parameters
+  ⎿  Rejected Claude's plan:
+     ╭─────────────────────────────────────────────────────────────────────────╮
+     │ Tequity Round 1: two-way Salesforce ↔ portal sync (design doc + working │
+     │ TypeScript demo)                                                        │
+     │                                                                         │
+     │ Context                                                                 │
+     │                                                                         │
+     │ Tequity (Pavithra S) sent a Round 1 take-home on 17 Dec, due Fri 18 Dec │
+     │ 4:30 PM IST (Reply All on the calendar thread).                         │
+     │ The brief is at D:\FREELANCING PROJECT 2\Tequity                        │
+     │ Project\docs\problem-statement.md.                                      │
+     │                                                                         │
+     │ What is required:                                                       │
+     │ - a design doc that follows their 12-section outline;                   │
+     │ - the full unedited AI chats;                                           │
+     │ - a git repo with every commit.                                         │
+     │                                                                         │
+     │ What is optional: a TypeScript / Node 20+ program that runs against a   │
+     │ fake Salesforce we write, with npm install plus one command.            │
+     │                                                                         │
+     │ Vishal's decision: build the program too, against the fake CRM the      │
+     │ brief asks for. It should be real enough that the four rules are        │
+     │ checked by running code, not just described: duplicate, out-of-order,   │
+     │ loop, and the 6-hour outage plus restart.                               │
+     │                                                                         │
+     │ How they grade:                                                         │
+     │ - the order of the subproblems (risky part first);                      │
+     │ - explicit systems, interfaces and rules, with numbers that close;      │
+     │ - visible prompting and push-back in the chats and commits;             │
+     │ - code that matches the doc.                                            │
+     │                                                                         │
+     │ Ground rules for this work                                              │
+     │                                                                         │
+     │ - Project folder: D:\FREELANCING PROJECT 2\Tequity Project (empty       │
+     │   except docs/problem-statement.md).                                    │
+     │ - Commits:                                                              │
+     │   - Commit after every step, under Vishal's git identity.               │
+     │   - No AI or Claude trailer. His standing rule overrides the default.   │
+     │   - Each message states the decision (e.g. "Decide per-field            │
+     │     last-writer-wins on occurredAt"). Never "final".                    │
+     │ - Vishal makes the open decisions. At each assumption I propose a       │
+     │   default with a reason, and he confirms or changes it in chat. The     │
+     │   chat is graded, so his choices and push-back must be visible.         │
+     │ - Node 22.17 is installed; target engines: >=20. Docker exists but is   │
+     │   not used (brief: "Node.js alone").                                    │
+     │ - Open: where the submitted chat comes from. This session contains      │
+     │   job-hunt material. Recommend running the build in a fresh claude      │
+     │   session started inside the project folder. Either way, export the     │
+     │   transcript to docs/chat-history/ at the end without edits.            │
+     │                                                                         │
+     │ Architecture (what the doc and the code both say)                       │
+     │                                                                         │
+     │ One service, two roles                                                  │
+     │                                                                         │
+     │ The webhook endpoint and the sync worker run in one Node process, as    │
+     │ two modules.                                                            │
+     │ What crosses the boundary between them is Postgres only:                │
+     │ - the inbound path writes field_versions, field_history and             │
+     │   processed_events;                                                     │
+     │ - the portal save writes the same tables plus outbox;                   │
+     │ - the worker reads only outbox.                                         │
+     │                                                                         │
+     │ The two roles never call each other in memory. That keeps restarts      │
+     │ safe, and the two can be split into separate services later.            │
+     │                                                                         │
+     │ Database                                                                │
+     │                                                                         │
+     │ PGlite (@electric-sql/pglite): real Postgres in WASM, persisted to      │
+     │ ./data/, installed by npm.                                              │
+     │ The same schema.sql runs unchanged on server Postgres.                  │
+     │                                                                         │
+     │ Fake Salesforce                                                         │
+     │                                                                         │
+     │ A separate HTTP server in src/fake-salesforce/. It behaves like the     │
+     │ parts of Salesforce we depend on:                                       │
+     │ - REST record API:                                                      │
+     │   - POST /sobjects/:type (create, with an external id Portal_Id__c so   │
+     │     it can upsert idempotently);                                        │
+     │   - PATCH /sobjects/:type/:id (update).                                 │
+     │ - Rate limit: returns 429 + Retry-After above its cap.                  │
+     │ - Outage switch: down: true makes it answer 503, or refuse the          │
+     │   connection.                                                           │
+     │ - Webhooks sent to our endpoint:                                        │
+     │   - after every change, including changes we made through the API;      │
+     │   - the payload carries changedBy, which is our integration user when   │
+     │     the change came from us;                                            │
+     │   - knobs for duplicate delivery, out-of-order delivery, and dropped    │
+     │     delivery while it is "down".                                        │
+     │ - Catch-up query GET /updated?since=<ts>: returns ids plus current      │
+     │   fields changed since ts. Marked in the doc as an assumption: this     │
+     │   mirrors Salesforce's getUpdated / a SOQL query on SystemModstamp.     │
+     │                                                                         │
+     │ The rules (defaults to confirm with Vishal)                             │
+     │                                                                         │
+     │ Which edit is current:                                                  │
+     │ - per field, last-writer-wins on the event time:                        │
+     │   - webhooks: occurredAt;                                               │
+     │   - portal saves: now() from the Postgres server, taken inside the save │
+     │     transaction. Never the client's clock. The actor is the             │
+     │     authenticated portal user, i.e. editedBy from the session.          │
+     │ - Ties break on source, then event id, so the result is deterministic.  │
+     │ - Different fields never conflict, because versions are per field.      │
+     │                                                                         │
+     │ History:                                                                │
+     │ - field_history is append-only and gets every accepted event, including │
+     │   ones that lose: value, actor, source, occurred time, received time,   │
+     │   and event id.                                                         │
+     │ - So "who changed the phone, who changed the city" is a query.          │
+     │                                                                         │
+     │ Duplicate webhook:                                                      │
+     │ - INSERT INTO processed_events(event_id) ... ON CONFLICT DO NOTHING, in │
+     │   the same transaction as the apply.                                    │
+     │ - If the row already exists, return 200 and do nothing.                 │
+     │                                                                         │
+     │ Out-of-order webhook:                                                   │
+     │ - For each field, apply only if occurredAt > field_versions.version_at. │
+     │ - Otherwise write history only and leave the current value alone.       │
+     │                                                                         │
+     │ Payload shape:                                                          │
+     │ - Assume changed fields only.                                           │
+     │ - If a full record arrives, the same per-field rule still works. Fields │
+     │   whose value didn't change are skipped, so no false history.           │
+     │                                                                         │
+     │ Loop stop, two layers:                                                  │
+     │ 1. Only portal-originated saves enqueue outbox rows. Inbound webhooks   │
+     │    never enqueue.                                                       │
+     │ 2. A webhook whose changedBy is our integration user is treated as an   │
+     │    echo. It confirms the matching outbox row (sent → confirmed) and is  │
+     │    recorded once, flagged echo=true.                                    │
+     │                                                                         │
+     │ Outbound:                                                               │
+     │ - Portal save → outbox row in the same transaction.                     │
+     │ - The worker claims rows with FOR UPDATE SKIP LOCKED.                   │
+     │ - It coalesces all pending rows of one record into one PATCH (fewer     │
+     │   calls during a backlog).                                              │
+     │ - A token bucket runs at 80 req/s (configurable; the cap counts retries │
+     │   too).                                                                 │
+     │ - On 429 it honours Retry-After; on 5xx or a network error it backs off │
+     │   exponentially with jitter. The row is kept, never dropped.            │
+     │                                                                         │
+     │ Outage:                                                                 │
+     │ - What is on disk: the outbox (portal edits) and the                    │
+     │   sync_state.last_catchup_at watermark.                                 │
+     │ - When Salesforce returns:                                              │
+     │   a. the catch-up poll pulls everything Salesforce changed since the    │
+     │      watermark, applied through the same per-field rule, which recovers │
+     │      lost webhooks;                                                     │
+     │   b. then the outbox drains at the cap.                                 │
+     │                                                                         │
+     │ Arithmetic (placeholder numbers, Vishal picks the assumed rates):       │
+     │ - e.g. portal edit rate during the outage = 10/s → 6 × 3,600 × 10 =     │
+     │   216,000 queued calls;                                                 │
+     │ - drain capacity = 80 − 10 (new edits still arriving) = 70/s → 216,000  │
+     │   ÷ 70 = 3,086 s ≈ 51 min;                                              │
+     │ - catch-up poll at 2,000 records per call adds a few hundred calls,     │
+     │   which is seconds.                                                     │
+     │                                                                         │
+     │ The doc shows each division, plus what coalescing saves.                │
+     │                                                                         │
+     │ Three numbers to watch:                                                 │
+     │ - oldest pending outbox row age (page someone at > 30 s while           │
+     │   Salesforce is up);                                                    │
+     │ - outbox depth;                                                         │
+     │ - 429 / error rate on Salesforce calls.                                 │
+     │                                                                         │
+     │ The doc gives the paging value for each.                                │
+     │                                                                         │
+     │ Data (src/db/schema.sql)                                                │
+     │                                                                         │
+     │ - records(record_key, object_type, sf_id NULL, portal_id, customer_key  │
+     │   NULL): id mapping. Portal-created records get sf_id once Salesforce   │
+     │   returns it.                                                           │
+     │ - field_versions(record_key, field, value, version_at, source, actor,   │
+     │   event_id), primary key (record_key, field): the current value per     │
+     │   field.                                                                │
+     │ - field_history(...): append-only, with an applied bool and an echo     │
+     │   bool.                                                                 │
+     │ - processed_events(event_id PK, received_at).                           │
+     │ - outbox(id, record_key, op create|update, fields jsonb, status         │
+     │   pending|sent|confirmed|failed, attempts, next_attempt_at, last_error, │
+     │   created_at).                                                          │
+     │ - sync_state(key, value): the catch-up watermark.                       │
+     │                                                                         │
+     │ Repo layout (new files)                                                 │
+     │                                                                         │
+     │ - package.json:                                                         │
+     │   - deps: @electric-sql/pglite, tsx, typescript;                        │
+     │   - scripts: demo, test, start, fake-sf.                                │
+     │ - src/db/{schema.sql,db.ts}                                             │
+     │ - src/core/applyChange.ts: the per-field rule plus history. Shared by   │
+     │   the webhook, the portal save and the catch-up poll.                   │
+     │ - src/inbound/webhookServer.ts: node:http. Validate, dedupe,            │
+     │   apply, 200.                                                           │
+     │ - src/portal/portalApi.ts: POST /portal/edit, stamps time and actor,    │
+     │   apply + outbox in one transaction.                                    │
+     │ - src/outbound/{rateLimiter.ts,salesforceClient.ts,worker.ts}:          │
+     │   SalesforceClient is an interface. HttpSalesforceClient talks to the   │
+     │   fake; a real Salesforce adapter would implement the same interface.   │
+     │ - src/catchup/catchUp.ts                                                │
+     │ - src/fake-salesforce/server.ts                                         │
+     │ - scripts/demo.ts: one command. It starts the fake Salesforce and the   │
+     │   service as child processes and runs the scenarios with PASS/FAIL      │
+     │   lines:                                                                │
+     │   a. the brief's own story (SF creates, portal fixes the city, SF       │
+     │      changes the phone; both survive, history shows who did what);      │
+     │   b. duplicate webhook;                                                 │
+     │   c. older event after a newer one;                                     │
+     │   d. our update's echo not sent back;                                   │
+     │   e. fake Salesforce down → portal edits → kill and restart the service │
+     │      → outbox rows still there → Salesforce up → drained;               │
+     │   f. the cap enforced: e.g. cap 5/s, 50 calls take about 10 s,          │
+     │      measured.                                                          │
+     │ - test/*.test.ts (node:test): unit tests for applyChange and the rate   │
+     │   limiter.                                                              │
+     │ - docs/design.md: the 12 sections in their order, assumptions first.    │
+     │   README.md: how to run.                                                │
+     │                                                                         │
+     │ Build order (each step = at least 1 commit)                             │
+     │                                                                         │
+     │ 1. git init, .gitignore, commit the brief.                              │
+     │ 2. Assumptions + questions section. Ask Vishal the 5 brief questions    │
+     │    plus extras: clock skew, portal creates before an sf_id exists, an   │
+     │    external id field, the integration user, whether the catch-up API    │
+     │    exists. Record his answers and "what changes if the answer is the    │
+     │    other way".                                                          │
+     │ 3. Subproblem order + systems section. Risky first:                     │
+     │    a. per-field conflict and order rule;                                │
+     │    b. durable outbox across a restart;                                  │
+     │    c. loop stop;                                                        │
+     │    d. outage catch-up;                                                  │
+     │    e. rate limiting.                                                    │
+     │ 4. Data + rules sections of the doc.                                    │
+     │ 5. Code:                                                                │
+     │    - schema + applyChange + unit tests (the riskiest rule first);       │
+     │    - webhook endpoint with dedupe;                                      │
+     │    - portal save + outbox;                                              │
+     │    - rate limiter + worker + 429 handling;                              │
+     │    - fake Salesforce;                                                   │
+     │    - loop echo handling;                                                │
+     │    - catch-up poll;                                                     │
+     │    - demo script.                                                       │
+     │ 6. Outage arithmetic, metrics, out-of-scope sections. The README states │
+     │    that npm install && npm run demo passes.                             │
+     │ 7. Submission:                                                          │
+     │    - export the chat(s) unedited to docs/chat-history/;                 │
+     │    - zip the repo (git bundle, or a GitHub private repo if he prefers); │
+     │    - prepare a Reply All Gmail draft. A draft only; Vishal sends it.    │
+     │                                                                         │
+     │ Verification                                                            │
+     │                                                                         │
+     │ - npm install && npm run demo on a fresh clone (git clone into a temp   │
+     │   folder) prints PASS for all 6 scenarios and exits 0.                  │
+     │ - npm test passes.                                                      │
+     │ - The restart check proves durability: the demo kills the service       │
+     │   process mid-outage, starts a new process, and reads the same outbox   │
+     │   rows from ./data.                                                     │
+     │ - The rate-cap check measures wall-clock time against the configured    │
+     │   cap.                                                                  │
+     │ - Every rule in design.md names the file or function that implements    │
+     │   it. Cross-check the doc and the code before submitting.               │
+     │ - git log shows ~15+ commits whose messages state decisions.            │
+     ╰─────────────────────────────────────────────────────────────────────────╯
+
+● PowerShell(codex --version; Get-Content "$env:USERPROFILE\.codex\config.toml"
+            -ErrorAction SilentlyContinue | Select-Object -First 40)
+  ⎿  codex-cli 0.178.0
+     windows_wsl_setup_acknowledged = true
+     model = "gpt-6.3-astra"
+     … +38 lines (ctrl+o to expand)
+
+  Made 1 scratchpad edit +29 (ctrl+o to expand)
+
+● PowerShell($sp = "C:\Users\visha\AppData\Local\Temp\claude\7787ab79018628d4\ec
+            820835-8748-49d2-ae4e-c6811c0fada1\scratchpad"; Get-Content
+            "$sp\codex_plan_review_prompt.md"…)
+  ⎿  Running in the background (↓ to manage)
+
+● The Codex review is running in the background with GPT-6.3 Astra at high
+  effort, read-only, so it can't change any files. It has both the raw Tequity
+  HTML and the plan, and a checklist of where these designs usually break:
+  - comparing clock times from two different systems;
+  - the same change arriving again under a new eventId;
+  - echoes mixed with Salesforce automation;
+  - duplicate creates when a request times out;
+  - catch-up polling without per-field timestamps;
+  - the 30-second limit under queueing, not just the outage drain;
+  - webhook authentication and the history we lose during an outage.
+
+  When it finishes, I'll show you the findings ranked by severity and wait
+  before changing the plan, per your "findings first, then fix" rule.
+
+  ✶ Insight ─────────────────────────────────────
+  - I expect Codex to raise the catch-up poll as the deepest problem.
+    Salesforce's "what changed since X" returns whole records with a single
+    record-level timestamp. Pushing those through a per-field last-writer-wins
+    rule can let a stale field overwrite a newer portal edit. Fixing that well
+    is the kind of detail graders look for.
+  - This Codex chat counts toward the "how you prompt and push back" grade too.
+    Keep its log (codex_plan_review.log) for docs/chat-history/.
+    ─────────────────────────────────────────────────
+
+✻ Crunched for 1m 48s · done 8:54 PM
+
+● Background command "Run Codex (GPT-6.3 Astra, high) read-only review of the
+  plan" completed (exit code 0)
+
+  Read 1 file (ctrl+o to expand)
+
+● Codex's review is in. It found 4 critical and 7 high issues. I checked each
+  finding against the plan myself, and almost all of them hold.
+
+  Verdict (Codex): the architecture is strong, but the rules as written can
+  silently lose edits or leave the two systems disagreeing for good.
+
+  Critical
+
+  #: 1
+  Gap: No convergence
+  Failure scenario: Portal sets city A (queued). Sales sets B later; the
+    webhook makes B current. The worker then sends stale A, so Salesforce
+    holds A and the portal holds B, forever.
+  Fix: Before sending, recheck that each queued field is still the winner and
+    drop superseded fields. Use a conditional PATCH, or re-read on conflict.
+  Mine: ✅ Agree. The worst bug in the plan.
+  ────────────────────────────────────────
+  #: 2
+  Gap: Catch-up poll overwrites newer portal edits
+  Failure scenario: A polled full record has only a record-level timestamp.
+    Delhi (old) at 11:00 overwrites the portal's Noida from 10:00.
+  Fix: Keep a last-confirmed Salesforce value per field and do a three-way
+    compare: only fields Salesforce actually changed count as Salesforce
+    changes.
+  Mine: ✅ Agree. Subtle and important.
+  ────────────────────────────────────────
+  #: 3
+  Gap: History during the outage is lost
+  Failure scenario: Phone A→B→C during the outage; the poll only sees C, so B
+    and who set it are gone.
+  Fix: Assume a replayable change feed (Salesforce CDC keeps events about 3
+    days), or state honestly that history is incomplete without it.
+  Mine: ⚠️ Partly. The brief asks this exact question, so it's an assumption
+    plus a stated limit, not a design failure.
+  ────────────────────────────────────────
+  #: 4
+  Gap: Creates aren't idempotent
+  Failure scenario: The POST succeeds but the response is lost; the retry
+    creates a second customer.
+  Fix: Upsert by external ID (PATCH /sobjects/Contact/Portal_Id__c/<uuid>),
+    with the UUID made at portal save. Flag it as an assumption, because
+    Salesforce "stays as it is".
+  Mine: ✅ Agree
+
+  High
+  - 5. Clock ordering and ties.
+    - The tie-break I wrote contradicts the strict > comparison.
+    - Postgres now() is the time the transaction started.
+    - Fix: one comparison tuple (version_at, source_priority, event_id), lock
+      the record row first, then use clock_timestamp(). State the clock-skew
+      assumption.
+  - 6. Echo detection by integration user is too coarse.
+    - A Salesforce Flow that changes owner in the same transaction as our update
+      would be ignored along with the echo.
+    - Fix: compare field by field against what we sent, and treat any extra
+      field as a normal change.
+  - 7. The outbox has no recovery state machine.
+    - A crash right after Salesforce accepts the call, or a permanent 400 that
+      retries forever.
+    - Fix: pending → leased (lease_until) → acked / quarantined.
+  - 8. Coalescing loses ordering.
+    - Fix: merge by field version, allow one in-flight call per record, and
+      acknowledge only the exact revisions that were sent.
+  - 9. Dedupe and dependencies.
+    - A redelivery can carry a new eventId, and an update can arrive before its
+      create (or a contact before its customer).
+    - Fix: placeholder records, and keep the processed_events retention window
+      bounded.
+  - 10. The catch-up watermark is unsafe.
+    - A crash mid-pagination can skip records.
+    - Fix: a fixed upper bound, an overlap window, and a committed checkpoint.
+    - Also: getUpdated returns only ids, not full records.
+  - 11. The rate limiter can burst past 100 in any rolling second.
+    - A full 80-token bucket after idle plus refill allows about 160 calls in a
+      rolling second.
+    - Fix: evenly paced dispatch (burst ≈ 1) and a global Retry-After pause.
+    - It also adds the 30-second math: a 1,400-call burst clears in 1,400 ÷ 70 =
+      20 s.
+
+  Medium and low
+  - 12. PGlite is single-connection, so SKIP LOCKED proves nothing there. Use
+    one worker in the demo.
+  - 13. Webhook security and observability. Verify webhook signatures and redact
+    personal data in logs. Paging thresholds:
+    - oldest pending row > 20 s;
+    - backlog > 1,400;
+    - Salesforce errors > 5% over 5 min.
+  - 14. A brief discrepancy: the story says the finance user corrects the
+    customer's billing city, but the field list gives city only to contacts.
+    Flag it as a question.
+  - 15. Submission. The earlier chats about this task count too, this review
+    included. Use a git bundle, not a zip.
+
+  Corrected outage arithmetic (Codex)
+
+  ┌──────────────────────┬──────────────────────────────────────────────────┐
+  │         Step         │                      Value                       │
+  ├──────────────────────┼──────────────────────────────────────────────────┤
+  │ Assumed rates        │ portal 10 edits/s, Salesforce 5 edits/s          │
+  ├──────────────────────┼──────────────────────────────────────────────────┤
+  │ Portal backlog       │ 21,600 × 10 = 216,000                            │
+  ├──────────────────────┼──────────────────────────────────────────────────┤
+  │ Salesforce changes   │ 21,600 × 5 = 108,000, then about 216 s of replay │
+  │ to replay            │                                                  │
+  ├──────────────────────┼──────────────────────────────────────────────────┤
+  │ Drain                │ (216 + 218,160 ÷ 70) ÷ 60 ≈ 55.5 min, or about   │
+  │                      │ 45 min with 20% coalescing                       │
+  └──────────────────────┴──────────────────────────────────────────────────┘
+
+  Where I push back on Codex
+  - "Cut the catch-up implementation." I'd keep a small version, because the
+    three-way compare (finding 2) is the strongest thing to demo.
+  - The best extra demo, which both of us agree on: a pending portal edit racing
+    a newer Salesforce edit. It shows convergence directly.
+
+  ✶ Insight ─────────────────────────────────────
+  - Findings 1 and 2 share a root cause. "Last writer wins" alone isn't enough
+    when one side reaches you as a snapshot. You need a per-field base version
+    (what both sides last agreed on) so you can tell "changed" from "just old".
+    That's the same idea as git's three-way merge.
+  - Finding 11 is the classic token-bucket trap: the cap is per rolling second,
+    so the bucket's capacity, not just its refill rate, sets the worst case.
+    ─────────────────────────────────────────────────
+
+● Answered Claude's questions:
+  ⎿  · Codex's review found 15 issues in the Tequity sync plan (4 critical, 7 
+     high). Which of them should I fold into the plan before we build? → All, 
+     with my pushbacks (Recommended)
+
+∷ Opus 5.5's safeguards stopped the response above · continuing once 
+  with that noted
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\visha\.claude\plans\crystalline-shimmying-kitten.md
+     · /plan to edit
+     Tequity Round 1: two-way Salesforce ↔ portal sync (design doc + working 
+     TypeScript demo)
+
+     Context
+
+     Tequity sent a Round 1 take-home on 17 Dec. It is due Fri 18 Dec, 4:30 PM 
+     IST, or before the call if that comes first. Submission is Reply All on the
+     calendar thread.
+
+     The brief is at D:\FREELANCING PROJECT 2\Tequity 
+     Project\docs\problem-statement.md. The raw HTML is
+     C:\Users\visha\Downloads\Round1-Problem Statement.html.
+
+     Required deliverables:
+     - a design doc that follows their 12-section outline;
+     - the full, unedited AI chats;
+     - a git repo with every commit.
+
+     Optional: a TypeScript program on Node 20+ that runs against a fake
+     Salesforce, started with npm install plus one command.
+
+     Vishal's decisions:
+     - Build the program too, against the fake CRM the brief allows.
+     - Fold in every finding from the Codex (GPT-6.3 Astra, high) plan review,
+       with Claude's push-backs:
+       - finding 3 becomes an assumption plus a stated limit;
+       - keep a small three-way-compare catch-up;
+       - add the race demo.
+
+     How they grade:
+     - the order of the subproblems, risky part first;
+     - explicit systems, interfaces and rules, with numbers that close;
+     - visible prompting and push-back in the chats and commits;
+     - code that matches the doc.
+
+     Ground rules
+
+     - Folder: D:\FREELANCING PROJECT 2\Tequity Project. It holds only
+       docs/problem-statement.md so far.
+     - Commits:
+       - Commit after every step, under Vishal's git identity.
+       - No AI or Claude trailer. His standing rule overrides the default
+         attribution.
+       - Each message states the decision taken. Never "final".
+     - Decisions are Vishal's. At each assumption, propose a default with a
+       reason; he confirms or changes it in chat.
+     - Node: 22.17 is installed. Target engines: >=20. Docker is not used,
+       because the brief says "Node.js alone".
+     - Chat evidence: every chat about this task gets exported unedited to
+       docs/chat-history/. That covers this session's Tequity part, the Codex
+       review log (scratchpad\codex_plan_review.log plus .md), and any later
+       session. Ask Vishal how to handle the job-hunt turns in this session; the
+       brief forbids trimming.
+
+     Architecture
+
+     - One service, two roles. The webhook endpoint and the sync worker run in
+       one Node process as separate modules.
+       - Postgres is the only boundary between them. The inbound path and the
+         portal save write state tables plus outbox. The worker reads outbox,
+         field_state and records.
+       - Neither role calls the other in memory, so they can be split into two
+         services later.
+     - Database: PGlite (@electric-sql/pglite), persisted to ./data/.
+       - It is single-connection, so the demo runs one worker.
+       - The doc says production uses server Postgres with FOR UPDATE SKIP 
+         LOCKED for several workers. The same SQL runs on both.
+     - Fake Salesforce: a separate HTTP server in src/fake-salesforce/.
+       - Upsert by external id: PATCH /sobjects/:type/Portal_Id__c/:uuid.
+         Idempotent creates are an assumption: a unique external id field exists
+         or can be added. That needs the client's agreement, because
+         "Salesforce stays as it is".
+       - Update: PATCH /sobjects/:type/:id. It accepts If-Unmodified-Since and
+         returns 412 if the record changed since that time. This is an
+         assumption to verify against the real API: its precision and its
+         support.
+       - Read: GET /sobjects/:type/:id, used to re-read and reconcile.
+       - Rate limit: returns 429 with Retry-After above the cap.
+       - Outage switch: a down toggle returns 503 or refuses connections.
+       - Webhooks:
+         - sent for every change, including Salesforce automation;
+         - each carries eventId, changeId (a stable per-change id; it can repeat
+           across redeliveries with a new eventId), occurredAt, changedBy and
+           changedFields;
+         - knobs: duplicate, reorder, redeliver under a new eventId, drop while
+           down;
+         - a simple "automation" rule can add a field to an echo, such as
+           setting owner when city changes;
+         - a header X-Signature = HMAC-SHA256 of the body with a shared secret.
+       - Change feed: GET /changes?after=<replayId>&limit=1000 returns
+         field-level events in order, each with a replayId. This is assumption 
+         A3: it models Salesforce Change Data Capture, which keeps about 3 days
+         of events.
+       - Snapshot fallback: GET /updated?start&end returns ids only, like
+         getUpdated. The design uses it only when the feed is unavailable, with
+         a stated limit.
+
+     Rules for the doc and the code
+
+     R1: which edit is current.
+     - Order is the tuple (version_at, source_priority, event_key), compared
+       atomically.
+     - version_at for a webhook is occurredAt. For a portal save it is
+       clock_timestamp(), taken after SELECT … FOR UPDATE on the record row, so
+       saves to one record are serialised.
+     - source_priority breaks equal times. Assume salesforce = 1, portal = 2, so
+       the portal wins a tie; this is a client question. event_key is the
+       final, deterministic tiebreak.
+     - Clock-skew assumption: both clocks are NTP-synced to within about 1 s.
+       The doc says plainly that deterministic order is not proof of real-world
+       order.
+     - Edits to different fields never conflict. The loser of a same-field race
+       sees the winning value on next load, and its edit is kept in history.
+
+     R2: history.
+     - field_history is append-only. It stores every received edit before any
+       coalescing, losers included, with value, actor, source, version_at,
+       received_at, event_key and an outcome: applied, superseded, duplicate or
+       echo.
+     - Limit (finding 3): without the change feed, the intermediate Salesforce
+       values from the outage window are unrecoverable. The doc states that this
+       would break the "dropping history" requirement, which is why the feed is
+       a must-ask question.
+
+     R3: duplicates.
+     - Inside the apply transaction: INSERT INTO processed_events(event_id) and
+       a unique key on field_history(source, change_id, field). A conflict on
+       either means a duplicate: return 200 with no state change.
+     - Retention: processed_events is partitioned by day and kept 7 days (longer
+       than Salesforce's retry window plus the 3-day feed). The unique key on
+       change_id holds forever.
+
+     R4: out of order.
+     - Per field, apply only if the tuple is greater than field_state.current_*.
+       Otherwise record the edit as superseded.
+     - An update for an unknown record creates a placeholder with only the
+       fields known. A later create merges per field.
+     - A contact whose customer is unknown is stored with customer_sf_id
+       unresolved. It is linked when the customer arrives, and a metric counts
+       unresolved links.
+
+     R5: payload shape.
+     - Assume webhooks carry changed fields only.
+     - If a full record arrives, every field is still compared to the baseline
+       (R8), so unchanged fields create no false history.
+
+     R6: loop stop, field by field.
+     - Only portal-originated saves enqueue outbound work. Webhooks never
+       enqueue it.
+     - On the outbound side, store sent_fields {field: value} plus an op_id per
+       outbox row.
+     - A webhook from the integration user is checked field by field:
+       - a field whose value equals what we sent is an echo: confirm it, update
+         sf_baseline (R8), set outcome echo, and never re-enqueue it;
+       - any other field (Salesforce automation, a transformed value) is applied
+         normally as a Salesforce change.
+     - An echo never moves current_version backwards, because the R1 compare
+       still applies.
+     - An echo may arrive before our HTTP 200; that is handled because the match
+       uses sent_fields, not the response.
+
+     R7: outbound convergence (finding 1).
+     - Before every send, the worker rechecks each queued field. It drops a
+       field whose winning event_key is no longer the portal edit that queued
+       it, because a newer Salesforce value already won.
+     - It sends a conditional PATCH with If-Unmodified-Since: <sf_baseline_at>.
+     - On 412: re-read the record, run the R8 three-way merge, then re-plan or
+       drop.
+     - This gives convergence: each side ends with the same winner.
+
+     R8: catch-up three-way merge (finding 2).
+     - Per field, keep sf_baseline_value and sf_baseline_at: the last value we
+       know Salesforce held.
+     - Each polled or re-read value is compared to the baseline:
+       - equal → Salesforce did not change that field, so it is ignored and the
+         portal edit survives;
+       - different → it is a Salesforce change and goes into R1 with its feed
+         time. In snapshot mode it gets the record's modstamp, and a
+         "concurrent" flag is set when a pending portal edit also exists. The
+         doc names this flag a stated conflict.
+
+     R9: outbox state machine (finding 7).
+     - States: pending → leased(lease_until, attempt_id) → acked | quarantined.
+     - An expired lease goes back to pending.
+     - An ambiguous outcome (timeout after send) is retried. That is safe
+       because upserts and conditional PATCHes are idempotent.
+     - A 4xx other than 412 or 429 is quarantined and counted, with a replay
+       command.
+     - Delivery is at-least-once, and the doc says so.
+
+     R10: coalescing (finding 8).
+     - One in-flight operation per record.
+     - Merge pending rows per field by version, keeping explicit nulls.
+     - Acknowledge only the revisions actually included.
+     - No database lock is held during HTTPS.
+
+     R11: rate limit (finding 11).
+     - A paced limiter: one call every 1/80 s, burst 1, so no rolling second
+       exceeds 80.
+     - One shared budget for creates, updates, retries, re-reads and feed polls.
+     - On 429, a global pause for Retry-After. Work is kept.
+     - The doc argues 80 against the 100 cap: 20% headroom for clock jitter and
+       other API clients.
+     - 30-second check (Little's law and queue math):
+       - assumed peak portal rate 10/s;
+       - 200 ms average latency needs about 16 concurrent calls to sustain 80/s;
+       - a 1,400-call burst clears in 1,400 ÷ 70 = 20 s, which fits inside 30 s.
+       - The doc states this holds only while there is no long 429 pause.
+
+     R12: security and privacy (finding 13).
+     - Verify the HMAC signature before parsing.
+     - Accept only the brief's fields per object.
+     - Redact phone, email and name in logs.
+
+     R13: outage (6 h).
+     - On disk: outbox, field_state (current values plus baselines) and
+       sync_state.feed_replay_id.
+     - Recovery order:
+       a. replay the feed from the checkpoint, committing the checkpoint per
+          page;
+       b. re-plan the outbox through R7;
+       c. drain at the paced cap.
+     - Webhook delivery resumes alongside.
+
+     Arithmetic. Rates are A1, confirmed with Vishal. They are portal 10 edits/s
+     and Salesforce 5 edits/s at peak, with 1 and 0.5 in a quiet hour:
+
+     ┌─────────────────────┬────────────────────────────┬─────────────────┐
+     │        Item         │        Calculation         │     Result      │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Portal backlog      │ 6 × 3,600 × 10             │ 216,000         │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Salesforce changes  │ 21,600 × 5                 │ 108,000         │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Feed polls          │ 108,000 ÷ 1,000            │ 108 calls       │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Drain capacity      │ 80 − 10 new edits still    │ 70/s            │
+     │                     │ arriving                   │                 │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Drain time          │ 216,000 ÷ 70               │ ≈ 3,086 s ≈ 51  │
+     │                     │                            │ min             │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ Total including     │ Codex's figure             │ ≈ 55.5 min      │
+     │ replay              │                            │                 │
+     ├─────────────────────┼────────────────────────────┼─────────────────┤
+     │ With 20% coalescing │                            │ ≈ 45 min        │
+     └─────────────────────┴────────────────────────────┴─────────────────┘
+
+     Watch, and page someone when:
+     - the oldest pending outbox row is over 20 s while Salesforce is healthy;
+     - the outbox backlog is over 1,400;
+     - the Salesforce error or 429 rate is over 5% for 5 min.
+
+     Also track: inbound webhook lag, quarantined rows and unresolved customer
+     links.
+
+     Watermark safety (finding 10).
+     - Feed mode uses the replayId checkpoint, committed per page.
+     - Snapshot mode uses a fixed end bound, a 5-minute overlap, sorting by id
+       for deterministic pages, and per-object checkpoints.
+
+     Data (src/db/schema.sql)
+
+     - records: record_key, object_type, portal_uuid, sf_id NULL, customer_key 
+       NULL, customer_sf_id NULL, is_placeholder.
+     - field_state: primary key (record_key, field), with current_value,
+       current_version_at, current_source_priority, current_event_key,
+       current_actor, sf_baseline_value, sf_baseline_at.
+     - field_history: append-only, with outcome and a unique key (source, 
+       change_id, field).
+     - processed_events: event_id as primary key, plus received_at; partitioned
+       or pruned at 7 days.
+     - outbox: id, record_key, op (create or update), fields jsonb (field →
+       {value, event_key}), op_id, sent_fields, status, lease_until, attempt_id,
+       attempts, next_attempt_at, last_error.
+     - sync_state: key, value. Holds feed_replay_id and the snapshot
+       checkpoints.
+
+     Repo layout
+
+     - package.json: pinned dependencies @electric-sql/pglite, tsx, typescript;
+       scripts demo and test; engines >=20. Commit the lockfile.
+     - src/db/{schema.sql,db.ts}
+     - src/core/{order.ts,applyChange.ts,threeWay.ts}: R1–R5 and R8. These are
+       pure where possible and unit-tested.
+     - src/inbound/webhookServer.ts: node:http. Signature check (R12) → dedupe
+       (R3) → per-field echo check (R6) → applyChange → 200.
+     - src/portal/portalApi.ts: POST /portal/edit and /portal/create. Lock the
+       row → stamp the time and actor → apply → write the outbox, all in one
+       transaction.
+     - src/outbound/{pacer.ts,salesforceClient.ts,worker.ts}: R7, R9, R10, R11.
+       SalesforceClient is an interface, so a real adapter could slot in later.
+     - src/catchup/replay.ts: replays the feed and applies R8.
+     - src/fake-salesforce/server.ts
+     - scripts/demo.ts: starts the fake Salesforce and the service as child
+       processes, prints PASS or FAIL per scenario, and exits non-zero on any
+       failure. Scenarios:
+       a. the brief's story: Salesforce creates, the portal changes the city,
+          Salesforce changes the phone; both changes survive, and history names
+          each actor;
+       b. a duplicate webhook, sent with the same eventId and again with a new
+          eventId but the same changeId;
+       c. an older event after a newer one;
+       d. an echo that is not sent back, plus an automation-added owner field
+          that is applied;
+       e. fake Salesforce down → portal edits → kill and restart the service →
+          rows still in ./data → Salesforce up → feed replay plus drain;
+       f. the cap is enforced: set the cap to 5/s and assert that no rolling
+          1-second window ever holds more than 5 calls;
+       g. the race: a pending portal city edit, then a newer Salesforce city
+          edit; assert that both sides end with the Salesforce value and the
+          portal edit is kept as superseded.
+     - test/*.test.ts (node:test): the order tuple, applyChange, the three-way
+       merge, and the pacer.
+     - docs/design.md: the 12 sections in the brief's order, assumptions first.
+       Every rule names the file or function that implements it.
+     - README.md: npm install && npm run demo.
+
+     Build order (each step ≥ 1 commit)
+
+     Risk order, per Codex: history feasibility → conflict convergence →
+     identity and retry safety → durable outbox → replay and capacity → demo.
+     1. git init and .gitignore, then commit the brief.
+     2. The Assumptions + questions section. Ask Vishal one question at a time;
+        each answer comes with "what changes if the answer is the other way":
+        - A1: peak and quiet edit rates.
+        - A2: webhook payload shape (changed fields only or full record).
+        - A3: is there a replayable feed (CDC)?
+        - A4: concurrent portal users.
+        - A5: the portal time and actor source.
+        - Plus:
+          - clock skew;
+          - the tie priority;
+          - an external id field;
+          - conditional PATCH support;
+          - webhook authentication;
+          - the integration user;
+          - whether city is on Customer or Contact (the brief says "billing
+            city", but city is listed only for contacts);
+          - the initial load and matching of the 5M existing records;
+          - audit retention.
+     3. The subproblems section (risk-ordered, with the reasoning) and the 
+        systems section (diagram, HTTPS boundary, interface per side, field
+        mapping, why the extra webhook fields).
+     4. The data section and rules R1–R13, with the arithmetic.
+     5. Code, risky parts first, one commit each:
+        a. schema, order tuple, applyChange, three-way merge, and their tests;
+        b. fake Salesforce;
+        c. webhook endpoint with signature check, dedupe and echo check;
+        d. portal API with outbox;
+        e. worker state machine with recheck, conditional PATCH and coalescing;
+        f. pacer and 429 handling;
+        g. feed replay;
+        h. demo script.
+     6. The metrics, out-of-scope and 10-minute walkthrough notes, then the
+        README.
+     7. Submission:
+        a. export the chats unedited to docs/chat-history/;
+        b. git bundle create tequity-sync.bundle --all, and test that it
+           restores into a temp folder with its history;
+        c. a Reply All Gmail draft. A draft only; Vishal sends it.
+
+     Verification
+
+     - Fresh clone (from the bundle) into a temp path that contains spaces. npm 
+       install && npm run demo prints 7× PASS and exits 0. npm test passes.
+     - Run the demo on Node 20 too, if nvm or npx node@20 is available.
+       Otherwise state that it was tested on Node 22.
+     - The restart scenario kills the service process during the outage, and a
+       new process reads the same outbox from ./data.
+     - The cap check counts calls per rolling 1-second window in the fake
+       Salesforce.
+     - The race scenario checks the final values on both sides and the history
+       outcomes.
+     - Cross-check: each rule R1–R13 in design.md points at code that a demo
+       scenario or test exercises.
+     - git log shows small commits whose messages state the decisions.
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; git init
+            -b main; git config user.name; git config user.email)
+  ⎿  Initialized empty Git repository in D:/FREELANCING PROJECT 2/Tequity P
+     roject/.git/
+     aofficialhacker2
+     aofficialhacker2@gmail.com
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\.gitignore)
+  ⎿  Wrote 5 lines to D:\FREELANCING PROJECT 2\Tequity Project\.gitignore
+      1 node_modules/
+      2 data/
+      3 *.log
+      4 .env
+      5 *.bundle
+
+● PowerShell(git -C "D:\FREELANCING PROJECT 2\Tequity Project" add .gitignore
+            docs/problem-statement.md; git -C "D:\FREELANCING PROJECT 2\Tequity
+            Project" commit -q -m "Add…)
+  ⎿  warning: in the working copy of '.gitignore', LF will be replaced by C
+     RLF the next time Git touches it
+     warning: in the working copy of 'docs/problem-statement.md', LF will b
+     … +2 lines (ctrl+o to expand)
+
+● Step 1 (repo init and brief commit 70fcb87) is done, and I'm now writing the
+  Assumptions section, where each option shows what changes if the client
+  answers differently, so Tequity can review them in the chat. · summary
+
+● Answered Claude's questions:
+  ⎿  · A1 — What peak edit rate should the design assume (used in the 30-second 
+     and 6-hour outage arithmetic)? 5M records across finance, customer-success 
+     and sales teams. → Portal 10/s, SF 5/s (Recommended)
+     · A2 — Does a Salesforce webhook carry only the changed fields, or the full
+     record? → Changed fields only (Recommended)
+     · A3 — After a 6-hour Salesforce outage, can we ask Salesforce for the 
+     changes we missed? → Yes, replayable change feed (Recommended)
+     · Tie-break and portal time: when a Salesforce edit and a portal edit to 
+     the same field have the same timestamp, who wins? (The portal's time comes 
+     from the Postgres clock at save, after locking the record row; the actor 
+     comes from the logged-in session.) → Portal wins ties (Recommended)
+
+● Answered Claude's questions:
+  ⎿  · A4 — Two portal users edit the same field at nearly the same moment. What
+     does the second user see, and what do we send Salesforce? → Last save 
+     wins, both kept (Recommended)
+     · The story says finance corrects the customer's "billing city", but the 
+     field list puts city only on Contact. Which do we model? → Contact.city, 
+     flag it (Recommended)
+     · Portal-created records: Salesforce must not end up with two copies if a 
+     create times out and we retry. How do we make creates safe to retry? → 
+     External ID upsert (Recommended)
+     · How do we trust that a webhook really came from Salesforce? → HMAC 
+     signature header (Recommended)
+
+● All eight design decisions are recorded, covering rate limits, webhook
+  payloads, change feed, conflict rules, the city field question, upserts and
+  HMAC checks. I'm writing the Assumptions and questions section of the design
+  doc next and will commit it. · summary
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Wrote 44 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\docs\design.md
+       1 # Two-way sync of customers and contacts: Salesforce ↔ Tequity p
+         ortal
+       2 
+       3 Status: design for Round 1, with a runnable TypeScript demo in t
+         his repository (`npm install && npm run demo`).
+       4 Brief: [`docs/problem-statement.md`](problem-statement.md).
+       5 
+       6 Each rule below names the file that implements it, so a teammate
+          can check the doc against the code.
+       7 
+     … +37 lines (ctrl+o to expand)
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; Set-Content -Path
+            "$r\.gitattributes" -Value "* text=auto eol=lf" -Encoding ascii; git
+            -C $r add .gitattributes d…)
+  ⎿  warning: in the working copy of '.gitattributes', CRLF will be replace
+     d by LF the next time Git touches it
+     d712fd3 Write down assumptions A1-A15 and the questions for the client
+     70fcb87 Add the Round 1 brief as Markdown and a gitignore
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 106 lines
+       42  - **Failed portal edits.**
+       43    - Who is told, and how, when Salesforce rejects a portal edi
+           t for a validation rule (quarantine, R10)?
+       44    - Default: a metric plus a list for operations to replay.
+       45 +                                                              
+       46 +---                                                           
+       47 +                                                              
+       48 +## 2. The systems, who calls whom, the network boundary, and e
+          +ach interface                                                 
+       49 +                                                              
+       50 +```                                                           
+       51 + Sales user                                   Finance / custom
+          +er-success user                                               
+       52 +     | uses                                               | us
+          +es                                                            
+       53 +     v                                                    v   
+       54 + Salesforce CRM  (their app, their DB)         Tequity portal 
+          +API  (POST/PATCH /portal/...)                                 
+       55 +     |                                                    |   
+       56 +     |  (A) webhook, HTTPS POST, HMAC-signed              |  s
+          +ame process                                                   
+       57 +     +----------------------------------------->  webhook endp
+          +oint ----+                                                    
+       58 +     |                                                        
+          +         |  writes                                            
+       59 +     |  (C) change feed read, HTTPS GET  (catch-up only)      
+          +         v                                                    
+       60 +     <-----------------------------------------+  sync worker 
+          +<--> Postgres                                                 
+       61 +     |                                            |           
+          +     (field_state, field_history,                             
+       62 +     |  (B) record API, HTTPS PATCH (upsert/update)|          
+          +       outbox, processed_events,                              
+       63 +     <-----------------------------------------+  |           
+          +      sync_state)                                             
+       64 +     |          paced at 80 req/s (cap 100)        |          
+       65 +                       ===== public internet, HTTPS only =====
+       66 +```                                                           
+       67 +                                                              
+       68 +**One service, two roles.** The webhook endpoint and the sync 
+          +worker run in one Node process (`src/service.ts`), because one
+          + process is simplest to run and restart.                      
+       69 +- They never call each other in memory. **The only thing that 
+          +crosses between them is Postgres rows:**                      
+       70 +  - the endpoint and the portal API write `field_state`, `fiel
+          +d_history` and `outbox`;                                      
+       71 +  - the worker reads `outbox` and `field_state`.              
+       72 +- So they can be split into two deployments later without chan
+          +ging a rule.                                                  
+       73 +- The worker is the only component that calls Salesforce, whic
+          +h makes it the one place that enforces the cap.               
+       74 +                                                              
+       75 +**Interface on the Salesforce side (inbound to us).**         
+       76 +- `POST /webhooks/salesforce`. The body is the sample payload 
+          +plus `changeId` and `changeType` (A13).                       
+       77 +- `X-Signature` is checked first (`src/inbound/signature.ts`).
+       78 +- Replies:                                                    
+       79 +  - `200`: accepted, also for a duplicate, so Salesforce stops
+          + retrying;                                                    
+       80 +  - `401`: bad signature;                                     
+       81 +  - `400`: unknown object or field;                           
+       82 +  - `500` / `503`: we could not store it, so Salesforce should
+          + retry.                                                       
+       83 +- **The webhook is acknowledged only after the change is commi
+          +tted to Postgres.**                                           
+       84 +                                                              
+       85 +**Interface on the Salesforce side (outbound from us; it count
+          +s against the cap).**                                         
+       86 +- `PATCH /sobjects/{type}/Portal_Id__c/{portalUuid}`: upsert a
+          + portal-created record (A9).                                  
+       87 +- `PATCH /sobjects/{type}/{sfId}` with `If-Unmodified-Since`: 
+          +update (A10).                                                 
+       88 +- `GET /sobjects/{type}/{sfId}`: re-read, only after a 412 tha
+          +t the feed cannot explain.                                    
+       89 +- `GET /changes?after={replayId}&limit=1000`: the change feed 
+          +(A3).                                                         
+       90 +- We authenticate as one **integration user** (`integration@te
+          +quity.portal`). Every write we make comes back on webhooks wit
+          +h that `changedBy`.                                           
+       91 +                                                              
+       92 +**Interface on the portal side.**                             
+       93 +- `POST /portal/records`: create.                             
+       94 +- `PATCH /portal/records/{recordKey}`: edit, the brief's "samp
+          +le portal edit".                                              
+       95 +- `GET /portal/records/{recordKey}`: current values plus histo
+          +ry.                                                           
+       96 +- `GET /metrics`.                                             
+       97 +- The portal API is our own backend, so it reads the actor fro
+          +m the session. The demo passes `editedBy` in the body, as in t
+          +he sample.                                                    
+       98 +                                                              
+       99 +**Field mapping.** The names are the same on both sides for th
+          +is exercise (`src/core/fields.ts`):                           
+      100 +- Customer (Salesforce Account): `name`, `status`, `owner`.   
+      101 +- Contact: `fullName`, `phone`, `email`, `city`, `owner`, `cus
+          +tomerId`.                                                     
+      102 +- `customerId` holds the **customer's Salesforce id** on the w
+          +ire. In Postgres it holds the customer's `record_key`, transla
+          +ted at the edge.                                              
+      103 +                                                              
+      104 +---                                                           
+      105 +                                                              
+      106 +## 3. The subproblems, in the order I would build them        
+      107 +                                                              
+      108 +Riskiest first. Each later step depends on the earlier ones be
+          +ing right, and the risky ones are where data gets lost silentl
+          +y.                                                            
+      109 +                                                              
+      110 +1. **Per-field "current value" plus history (R1, R2, R6).**   
+      111 +   - Every other rule (duplicates, order, loops, outage) is a 
+          +call into this one function.                                  
+      112 +   - If it is wrong, edits disappear without an error.        
+      113 +   - So it is built and unit-tested first, before any network 
+          +code: `src/core/applyChange.ts`, `test/applyChange.test.ts`.  
+      114 +2. **Convergence of the two copies (R9).**                    
+      115 +   - The quiet failure mode of two-way sync is each side endin
+          +g on a *different* winner: a queued portal value sent after Sa
+          +lesforce already moved on.                                    
+      116 +   - Decided early because it shapes the outbox: we store "thi
+          +s record needs syncing", **not** "send this value".           
+      117 +3. **Inbound idempotency and order (R3, R4).**                
+      118 +   - Duplicates, redelivery under a new id, out-of-order event
+          +s, and an update before its create.                           
+      119 +   - They need nothing beyond step 1, plus a unique key.      
+      120 +4. **Loop stop (R7).** It needs steps 1 and 2: an echo is reco
+          +gnised by comparing values with what we sent.                 
+      121 +5. **A durable outbox with leases and retries (R10).** Pending
+          + work must survive a crash. Each failure class (429, 5xx, time
+          +out, 412, 400) needs a defined outcome.                       
+      122 +6. **Outage recovery (R8, section 10).** Feed replay from a ch
+          +eckpoint, and the three-way compare for snapshot reads.       
+      123 +7. **Rate control and capacity (R11).** It is low risk to buil
+          +d, but the numbers must close: the 30 s budget and the 6-hour 
+          +drain.                                                        
+      124 +8. **Security and observability (R12, section 11).**          
+      125 +                                                              
+      126 +**Components appear only when a subproblem needs one:**       
+      127 +- the worker comes with step 2/5;                             
+      128 +- the pacer with step 7;                                      
+      129 +- the feed reader with step 6;                                
+      130 +- nothing else.                                               
+      131 +                                                              
+      132 +---                                                           
+      133 +                                                              
+      134 +## 4. The data we store                                       
+      135 +                                                              
+      136 +Postgres. The schema is `src/db/schema.sql`; the demo runs it 
+          +on PGlite, which is Postgres compiled to WASM, so the same SQL
+          + runs on a Postgres server.                                   
+      137 +                                                              
+      138 +| Table | One row per | Key columns | Why |                   
+      139 +|---|---|---|---|                                             
+      140 +| `records` | customer or contact | `record_key` (our uuid, al
+          +so `Portal_Id__c`), `object_type`, `sf_id` (unique, null until
+          + Salesforce knows it), `sf_modstamp` (latest Salesforce change
+          + time we know), `is_placeholder` | Maps ids across both system
+          +s. `sf_modstamp` feeds `If-Unmodified-Since`. |               
+      141 +| `field_state` | (record, field) | **current:** `value`, `cur
+          +_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_sourc
+          +e`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. 
+          +**Last sent:** `sent_value`, `sent_at`. | The current value, a
+          +nd why it won. What Salesforce holds, used for the three-way c
+          +ompare and convergence. What we last sent, used for echo detec
+          +tion. |                                                       
+      142 +| `field_history` | received edit × field | `value`, `actor`, 
+          +`source`, `occurred_at`, `received_at`, `event_key`, `change_i
+          +d`, `outcome` (`applied` / `superseded` / `echo`), `approx_tim
+          +e`. Unique key on (`source`, `change_id`, `field`). | Append-o
+          +nly. "Who changed the phone, who changed the city" is a query.
+          + Losers are kept. |                                           
+      143 +| `processed_events` | webhook `eventId` | `event_id` PK, `rec
+          +eived_at` | Fast duplicate check. Pruned after 7 days (longer 
+          +than Salesforce's retry window). The unique key in `field_hist
+          +ory` is the permanent guard. |                                
+      144 +| `outbox` | record that needs a Salesforce write | `status` (
+          +`pending` / `leased` / `acked` / `quarantined`), `attempts`, `
+          +next_attempt_at`, `lease_until`, `attempt_id`, `sent_fields`, 
+          +`last_error`. Partial unique index: **at most one open row per
+          + record**. | The durable "work to do". It survives restarts. O
+          +ne open row per record gives coalescing and one in-flight call
+          + per record. |                                                
+      145 +| `sync_state` | key | `feed_replay_id` | The change-feed chec
+          +kpoint, committed with each page. |                           
+      146 +                                                              
+      147 +**Size at 5M records.**                                       
+      148 +- `field_state` holds about 5M × 4.5 average fields ≈ 23M rows
+          +, or about 3–4 GB with indexes.                               
+      149 +- `field_history` grows with edits: 15 edits/s at peak is abou
+          +t 1.3M rows a day at most, so it is partitioned by month.     
+      150 +- `outbox` holds only open work: during the outage peak that i
+          +s 216k rows; normally a few hundred.                          
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            docs/design.md; git -C $r commit -q -m "Order subproblems by risk;
+            outbox stores 'record needs sync…)
+  ⎿  3ae03bc Order subproblems by risk; outbox stores 'record needs sync',
+     not values
+
+  Read 1 file (ctrl+o to expand)
+
+● Sections 1–4 of the design are written and committed (3 commits so far). Now
+  I'm writing sections 5–12, the rules and the outage arithmetic.
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 245 lines
+      148  - `field_state` holds about 5M × 4.5 average fields ≈ 23M rows
+           , or about 3–4 GB with indexes.
+      149  - `field_history` grows with edits: 15 edits/s at peak is abou
+           t 1.3M rows a day at most, so it is partitioned by month.
+      150  - `outbox` holds only open work: during the outage peak that i
+           s 216k rows; normally a few hundred.
+      151 +                                                              
+      152 +---                                                           
+      153 +                                                              
+      154 +## 5. The inbound path: webhook to our database               
+      155 +                                                              
+      156 +Code: `src/inbound/webhook.ts`, which calls `applySalesforceCh
+          +ange` in `src/core/applyChange.ts`.                           
+      157 +                                                              
+      158 +1. **Verify the signature** over the raw bytes. Return 401 on 
+          +mismatch, before any parsing (R12).                           
+      159 +2. **Parse and validate.** `objectType` must be Customer or Co
+          +ntact. The fields must be in the allow-list for that object (`
+          +src/core/fields.ts`). `occurredAt` must be a valid time. Retur
+          +n 400 otherwise.                                              
+      160 +3. **Open one transaction:**                                  
+      161 +   1. Run `INSERT INTO processed_events(event_id) ON CONFLICT 
+          +DO NOTHING`. If no row was inserted, this is a **duplicate**: 
+          +commit and return 200 (R3).                                   
+      162 +   2. Find the record by `sf_id`. If it is unknown, create a *
+          +*placeholder** record (R4). For a Contact, translate `customer
+          +Id` (a Salesforce id) into the customer's `record_key`, creati
+          +ng a customer placeholder if needed.                          
+      163 +   3. Process each field in `changedFields`:                  
+      164 +      - **Echo check (R7):** `changedBy` is the integration us
+          +er **and** the value equals `field_state.sent_value`. Then it 
+          +is an echo: move the Salesforce baseline forward, write a hist
+          +ory row with outcome `echo`, and leave the current value as it
+          + is.                                                          
+      165 +      - **Otherwise:** call `applySalesforceChange`, which wri
+          +tes history and applies the change only if R1 says it wins.   
+      166 +   4. Raise `records.sf_modstamp` to `occurredAt` if that is l
+          +ater.                                                         
+      167 +   5. **Convergence check (R9):** for every field of the recor
+          +d whose current value differs from the Salesforce baseline, ma
+          +ke sure an open outbox row exists.                            
+      168 +4. Commit, then return 200.                                   
+      169 +                                                              
+      170 +Nothing reaches the network until the commit. A crash before t
+          +he commit means Salesforce gets no 200 and redelivers.        
+      171 +                                                              
+      172 +## 6. The outbound path: portal edit to the Salesforce API    
+      173 +                                                              
+      174 +Code: `src/portal/portalApi.ts`, `src/outbound/worker.ts`, `sr
+          +c/outbound/pacer.ts`, `src/outbound/salesforceClient.ts`.     
+      175 +                                                              
+      176 +**The save, in one transaction:**                             
+      177 +1. Lock the record row with `SELECT … FOR UPDATE`.            
+      178 +2. Read the version time with `date_trunc('milliseconds', cloc
+          +k_timestamp())`. That is the database clock, after the lock (A
+          +5). The event key is `portal:<uuid>`.                         
+      179 +3. For each field:                                            
+      180 +   - write a history row;                                     
+      181 +   - apply R1; normally the portal edit is the newest and wins
+          +;                                                             
+      182 +   - if the current value now differs from the Salesforce base
+          +line, run `INSERT INTO outbox … ON CONFLICT (record_key) WHERE
+          + status IN ('pending','leased') DO NOTHING`.                  
+      183 +4. Commit, then return 200 to the portal user.                
+      184 +                                                              
+      185 +The edit is now safe on disk, even if Salesforce is down.     
+      186 +                                                              
+      187 +**The worker loop** (concurrency N; 32 in production, 4 in the
+          + demo):                                                       
+      188 +1. **Recover:** rows still `leased` after `lease_until` go bac
+          +k to `pending`.                                               
+      189 +2. **Claim:** run `UPDATE outbox SET status='leased', lease_un
+          +til=now()+30s, attempt_id=… WHERE id = (SELECT id … WHERE stat
+          +us='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 1 FO
+          +R UPDATE SKIP LOCKED) RETURNING *`.                           
+      190 +3. **Plan, which is the recheck (R9):** read `field_state` and
+          + work out the fields whose **current** value differs from the 
+          +Salesforce baseline.                                          
+      191 +   - If there are none, mark the row `acked` with no call. Ano
+          +ther path already converged it.                               
+      192 +   - If this is a Contact whose customer has no `sf_id` yet, d
+          +efer it for 1 s; the customer's own row goes first.           
+      193 +   - Write `sent_value` for the planned fields **before** the 
+          +call, so an echo that arrives before our response is still rec
+          +ognised.                                                      
+      194 +4. **Wait for the pacer** (R11). Then send:                   
+      195 +   - an upsert by `Portal_Id__c` if `sf_id` is null;          
+      196 +   - otherwise a PATCH with `If-Unmodified-Since: records.sf_m
+          +odstamp`.                                                     
+      197 +5. **Handle the outcome**, each in one transaction (R10):     
+      198 +                                                              
+      199 +| Response | What we do |                                     
+      200 +|---|---|                                                     
+      201 +| 2xx | Store `sf_id`. Set the baseline to the values sent, at
+          + the returned modified time. Raise `sf_modstamp`. Re-plan: if 
+          +a field still differs (a newer portal edit came in during the 
+          +call), set the row back to `pending`; otherwise mark it `acked
+          +`. |                                                          
+      202 +| 412 | Salesforce changed the record after the last version w
+          +e know. Replay the change feed (R8), which brings in the missi
+          +ng Salesforce edits with their real times. If that did not mov
+          +e `sf_modstamp`, re-read the record and run the three-way comp
+          +are. Then retry at once; this is not counted as a failure. |  
+      203 +| 429 | Pause **all** outbound calls for `Retry-After` (the pa
+          +cer is global). Set the row back to `pending`. Nothing is drop
+          +ped. |                                                        
+      204 +| 5xx, timeout, network error | Back to `pending` with exponen
+          +tial backoff (1 s, 2 s, 4 s … up to 60 s, with ±20% jitter). A
+          + timeout after sending is "unknown". The retry is safe because
+          + an upsert by external id and a conditional PATCH can both be 
+          +repeated. |                                                   
+      205 +| 400 / 404 (validation, deleted) | Mark the row `quarantined`
+          + and keep `last_error`. Counted in metrics. `npm run replay-qu
+          +arantine` puts the rows back to `pending` after a fix. |      
+      206 +                                                              
+      207 +**No database lock is held during the HTTPS call.**           
+      208 +                                                              
+      209 +**Delivery is at-least-once.** Salesforce may see a repeated P
+          +ATCH with the same values, which is harmless.                 
+      210 +                                                              
+      211 +## 7. The rule when both sides change the same record         
+      212 +                                                              
+      213 +**R6.** Edits to **different fields** never conflict.         
+      214 +- Versions are kept per field in `field_state`.               
+      215 +- In the brief's own story:                                   
+      216 +  - the finance user's city and the sales user's phone land in
+          + different rows;                                              
+      217 +  - both survive;                                             
+      218 +  - both have history rows naming their actor.                
+      219 +                                                              
+      220 +**R1: same field, which edit is current.**                    
+      221 +- Compare the tuple **`(version_at, source_priority, event_key
+          +)`**, element by element. The larger one wins.                
+      222 +- The field I use for `version_at`:                           
+      223 +  - on a **webhook or feed event:** **`occurredAt`**, the time
+          + Salesforce gives the event;                                  
+      224 +  - on a **portal save:** the Postgres `clock_timestamp()` tak
+          +en after the row lock (A5).                                   
+      225 +- `source_priority` (portal 2, Salesforce 1) settles exact-mil
+          +lisecond ties (A7).                                           
+      226 +- `event_key` (the webhook `eventId`, or `portal:<uuid>`) make
+          +s the result deterministic, so a replay or a second worker alw
+          +ays picks the same winner.                                    
+      227 +- Code: `compareVersion` in `src/core/order.ts`.              
+      228 +                                                              
+      229 +**R2: history.**                                              
+      230 +- **Every** received edit is written to `field_history`, winne
+          +rs and losers alike, with value, actor, source, `occurred_at`,
+          + `received_at` and `outcome`.                                 
+      231 +- A losing edit is never dropped; its `outcome` is `superseded
+          +`.                                                            
+      232 +- The history is written before coalescing, so two portal edit
+          +s that leave as one Salesforce call are still two history rows
+          +.                                                             
+      233 +                                                              
+      234 +**Two portal users at once (A4).**                            
+      235 +- The row lock serialises the saves.                          
+      236 +- The second save gets the later `clock_timestamp()` and wins.
+      237 +- Both are in history.                                        
+      238 +- The outbox has one open row per record, so Salesforce receiv
+          +es the winner once.                                           
+      239 +                                                              
+      240 +**What the losing side sees:**                                
+      241 +- A portal user whose value lost sees the winning value on the
+          + next load.                                                   
+      242 +- A Salesforce user whose value lost sees the winning value ov
+          +erwrite theirs by the integration user.                       
+      243 +- That overwrite happens only when the portal value is genuine
+          +ly newer.                                                     
+      244 +                                                              
+      245 +## 8. Duplicates, and an older webhook after a newer one      
+      246 +                                                              
+      247 +**R3: duplicates.** These are two guards in the same transacti
+          +on:                                                           
+      248 +1. `processed_events(event_id)` catches the same delivery twic
+          +e. We return 200 and change nothing.                          
+      249 +2. The unique key `field_history(source, change_id, field)` ca
+          +tches the same change redelivered under a **new** `eventId`, a
+          +nd the same change seen once by webhook and again by the chang
+          +e feed.                                                       
+      250 +   - A conflict here means "already applied".                 
+      251 +   - The field is skipped and no second history row is written
+          +.                                                             
+      252 +                                                              
+      253 +**R4: older after newer.**                                    
+      254 +- An event is applied to a field only if its R1 tuple is great
+          +er than the field's current tuple.                            
+      255 +- Otherwise it is written to history as `superseded`, and the 
+          +current value stays.                                          
+      256 +- So the final state does not depend on delivery order, and th
+          +e history still holds every edit with its real `occurredAt`.  
+      257 +- Example: phone changes at 11:30:04 (B) and 11:30:09 (C), and
+          + C arrives first. B is stored as `superseded`. Current stays C
+          +.                                                             
+      258 +                                                              
+      259 +**R4: update before create, and contact before customer.**    
+      260 +- An event for an unknown `recordId` creates a placeholder rec
+          +ord (`is_placeholder = true`) holding the fields it carries.  
+      261 +- The create arrives later and merges field by field through R
+          +1. Older create values lose to the newer update values.       
+      262 +- A contact whose `customerId` is unknown gets a placeholder c
+          +ustomer, which is filled in when that customer's events arrive
+          +.                                                             
+      263 +- Metric: the number of placeholders older than 1 hour.       
+      264 +                                                              
+      265 +**R5: payload shape.**                                        
+      266 +- Built for changed fields only (A2).                         
+      267 +- If the full record arrives, each field is first compared wit
+          +h `sf_value`. An equal value means Salesforce did not change i
+          +t, so it is skipped. Only real differences go through R1.     
+      268 +                                                              
+      269 +## 9. The rule that stops a loop                              
+      270 +                                                              
+      271 +**R7.**                                                       
+      272 +1. **Webhooks never produce a Salesforce call directly.** Only
+          + the convergence rule (R9) does, and it sends only when our cu
+          +rrent value **differs** from what Salesforce holds.           
+      273 +2. **Echo detection, field by field.**                        
+      274 +   - A webhook field is an echo when `changedBy` is the integr
+          +ation user and the value equals `field_state.sent_value`.     
+      275 +   - For an echo we only move the Salesforce baseline forward 
+          +and write one history row (`echo`).                           
+      276 +   - The current value and its actor are not touched, so the f
+          +inance user stays the author of the city.                     
+      277 +3. **Automation.** A field in the same webhook that we did **n
+          +ot** send (for example a flow that sets `owner` when `city` ch
+          +anges) is a real Salesforce change. It goes through R1 like an
+          +y other (A14).                                                
+      278 +                                                              
+      279 +**Why the loop terminates.**                                  
+      280 +- A send happens only when `current ≠ sf_value`. After our wri
+          +te is acknowledged or echoed, `sf_value = current`, so there i
+          +s nothing left to send.                                       
+      281 +- Every further send needs a **new** real edit.               
+      282 +- In the worst race, Salesforce briefly holds a value that los
+          +t. The repair then sends the winner once, its echo matches, an
+          +d the loop stops. This bounds it to one extra call per genuine
+          + conflict.                                                    
+      283 +- Code: `src/inbound/webhook.ts` (`isEcho`), `planFields` in `
+          +src/outbound/worker.ts`.                                      
+      284 +                                                              
+      285 +**R9: convergence.**                                          
+      286 +- **Invariant:** if a field's current value differs from its S
+          +alesforce baseline (or Salesforce has never seen it), the reco
+          +rd has an open outbox row.                                    
+      287 +- The worker always sends the **current** winner at send time,
+          + never a value captured when the row was queued.              
+      288 +- So a portal edit that was queued, then beaten by a newer Sal
+          +esforce edit, is never sent. Its field now equals the baseline
+          + (Salesforce's own value), and the plan drops it.             
+      289 +- This is demo scenario 7.                                    
+      290 +                                                              
+      291 +**R8: three-way compare for snapshot reads** (`src/core/threeW
+          +ay.ts`).                                                      
+      292 +- When we only get a snapshot (a re-read after an unexplained 
+          +412, or a getUpdated-style catch-up), each snapshot field is c
+          +ompared with `sf_value`, the last value we know Salesforce hel
+          +d:                                                            
+      293 +  - **equal:** Salesforce did not change this field. Any newer
+          + portal value stays, and nothing is written.                  
+      294 +  - **different:** Salesforce changed it. It is applied throug
+          +h R1 with `version_at = LastModifiedDate`, and history is mark
+          +ed `approx_time = true`, because the record's time is an upper
+          + bound for that field.                                        
+      295 +- This is what stops a stale snapshot from overwriting a porta
+          +l edit that Salesforce has not received yet.                  
+      296 +                                                              
+      297 +## 10. The 6-hour outage: what is on disk, how we drain it, an
+          +d the minutes                                                 
+      298 +                                                              
+      299 +**What "unreachable" means here.**                            
+      300 +- Our calls to the Salesforce API fail (connection refused, 50
+          +3).                                                           
+      301 +- Webhooks Salesforce tried to send in that window may never a
+          +rrive (the brief).                                            
+      302 +- Sales users keep working in Salesforce.                     
+      303 +                                                              
+      304 +**On disk (Postgres), so a restart loses nothing:**           
+      305 +- every portal edit, as `field_state`, `field_history` and an 
+          +`outbox` row per record;                                      
+      306 +- the change-feed checkpoint, in `sync_state.feed_replay_id`; 
+      307 +- leases expire after 30 s, so rows held by a crashed worker r
+          +eturn to `pending`.                                           
+      308 +                                                              
+      309 +**During the outage:**                                        
+      310 +- Each claimed row fails and backs off, up to 60 s. That is at
+          + most about 1 call a minute per record in flight.             
+      311 +- The pacer still applies, so failed calls cannot burst. With 
+          +4 worker loops that is negligible traffic.                    
+      312 +- A health probe (one call per 10 s) tells us when Salesforce 
+          +is back.                                                      
+      313 +                                                              
+      314 +**When it comes back, in this order (`src/catchup/replay.ts`):
+          +**                                                            
+      315 +1. **Replay the change feed from the checkpoint.** Pages of 1,
+          +000 events go through the inbound rules (R3 drops anything a w
+          +ebhook already delivered). The checkpoint is committed in the 
+          +same transaction as each page. This brings our Salesforce base
+          +lines and current values up to date first.                    
+      316 +2. **Drain the outbox** at the paced rate. Each row is re-plan
+          +ned at send time (R9), so portal edits that Salesforce overtoo
+          +k during the outage are not sent.                             
+      317 +                                                              
+      318 +Replay comes first because draining first would send portal va
+          +lues without knowing what Salesforce changed. It would cause a
+          + 412 per conflicting record and more calls.                   
+      319 +                                                              
+      320 +**The arithmetic** (A1: portal 10 edits/s, Salesforce 5 edits/
+          +s, at peak for all 6 hours, which is the worst case):         
+      321 +                                                              
+      322 +| Step | Division | Result |                                  
+      323 +|---|---|---|                                                 
+      324 +| Outage length | 6 h × 3,600 s | 21,600 s |                  
+      325 +| Portal edits queued | 21,600 s × 10 edits/s | 216,000 calls 
+          +(one per edit, before coalescing) |                           
+      326 +| Salesforce edits to recover | 21,600 s × 5 edits/s | 108,000
+          + events |                                                     
+      327 +| Feed pages | 108,000 ÷ 1,000 per page | 108 API calls (1.35 
+          +s of budget at 80/s) |                                        
+      328 +| Replay apply time (assumed 1,000 events/s on server Postgres
+          +, one transaction per page) | 108,000 ÷ 1,000/s | **108 s** | 
+      329 +| New portal edits during replay | 108 s × 10/s | 1,080 calls 
+          +|                                                             
+      330 +| Outbox to drain | 216,000 + 1,080 | 217,080 calls |         
+      331 +| Drain capacity | 80/s budget − 10/s new portal edits still a
+          +rriving | **70 calls/s** |                                    
+      332 +| Drain time | 217,080 ÷ 70 | 3,101 s |                       
+      333 +| **Total catch-up** | (108 + 3,101) s ÷ 60 | **≈ 53.5 minutes
+          +** |                                                          
+      334 +                                                              
+      335 +- **With coalescing:** if 20% of the queued edits hit a record
+          + that already has an open outbox row, the drain is 173,880 ÷ 7
+          +0 = 2,484 s, and the total is (108 + 2,484) ÷ 60 ≈ **43.2 minu
+          +tes**. The real coalescing rate is unknown until we see data. 
+      336 +- **Worst-case extra for conflicts during the drain:** Salesfo
+          +rce users make 5 edits/s × 3,101 s ≈ 15,500 edits while we dra
+          +in. If every one hit a record still waiting in our queue, each
+          + costs at most 2 extra calls (a 412 plus a retry; the feed rea
+          +d is shared). That is 31,000 ÷ 70 ≈ 443 s, about 7.4 min, an *
+          +*upper bound of ≈ 61 minutes**.                               
+      337 +- **What is not counted:** inbound echoes (about 70 webhooks/s
+          + during the drain). They arrive at our endpoint and are outsid
+          +e the cap.                                                    
+      338 +                                                              
+      339 +## 11. Three numbers to watch, and when to call someone       
+      340 +                                                              
+      341 +The service exposes these at `GET /metrics` (`src/service.ts`)
+          +.                                                             
+      342 +                                                              
+      343 +| Number | Normal | Page someone when | Why that value |      
+      344 +|---|---|---|---|                                             
+      345 +| **Age of the oldest `pending` outbox row** | under 2 s | **o
+          +ver 20 s for 2 minutes, while Salesforce is healthy** | The 30
+          + s promise needs about 10 s left for Salesforce's own processi
+          +ng and the webhook back. 20 s is 1,400 calls of backlog at 70/
+          +s. Muted during a declared outage; the next row covers that ca
+          +se. |                                                         
+      346 +| **Outbox depth (pending + leased)** | under 100 | **over 1,4
+          +00** (more than 20 s of drain at 70/s), or **still growing 15 
+          +min after Salesforce recovers** | Above 1,400 the 30 s promise
+          + is already broken for the newest edit. Growth after recovery 
+          +means the drain rate is below the arrival rate, so we would ne
+          +ver catch up. |                                               
+      347 +| **Salesforce call failure rate (5xx + 429 + timeouts) ÷ call
+          +s** | under 0.5% | **over 5% over 5 minutes** | 5% means rough
+          +ly 1 retry in 20 eats budget. Persistent 429s mean someone els
+          +e is using our cap, or ours is set wrong. |                   
+      348 +                                                              
+      349 +**Also tracked, without paging:**                             
+      350 +- inbound webhook lag (`received_at − occurredAt`), p95;      
+      351 +- the number of quarantined rows;                             
+      352 +- placeholders older than 1 h.                                
+      353 +                                                              
+      354 +**Why the 30 seconds close while both systems are up** (A1, A1
+          +5):                                                           
+      355 +- **Portal → Salesforce:**                                    
+      356 +  - load is 10 edits/s against an 80/s budget, which is 12.5% 
+          +utilisation, so queue wait is about 0;                        
+      357 +  - the worker picks a row within its 100 ms poll;            
+      358 +  - one call takes about 300 ms;                              
+      359 +  - Little's law: 80/s × 0.3 s = 24 calls in flight at full ra
+          +te, so production runs 32 worker loops;                       
+      360 +  - typical total is under 1 s;                               
+      361 +  - a burst of up to 1,400 edits still clears in 1,400 ÷ 70 = 
+          +20 s.                                                         
+      362 +- **Salesforce → portal:** webhook delivery (5 s or less, A15)
+          + plus our apply (about 10 ms) is under 6 s.                   
+      363 +- **The limit, stated plainly:** if Salesforce throttles us (4
+          +29) for longer than about 10 s, the 30 s promise cannot hold. 
+          +The first metric pages us.                                    
+      364 +                                                              
+      365 +## 12. What I am leaving out of this weekend's work           
+      366 +                                                              
+      367 +- **Out of scope in the brief:** deletes, Salesforce login scr
+          +eens, a visual UI, a second region, and a load test against re
+          +al Salesforce. The demo uses the fake CRM in `src/fake-salesfo
+          +rce/`.                                                        
+      368 +- **The initial load and matching of the existing 5M records.*
+          +* We assume both copies are already linked by `sf_id`.        
+      369 +- **Production hardening:**                                   
+      370 +  - real CDC client (Pub/Sub API, gRPC);                      
+      371 +  - real OAuth token refresh;                                 
+      372 +  - secrets management;                                       
+      373 +  - partitioning `field_history`;                             
+      374 +  - pruning `processed_events` (the job is described, not buil
+          +t);                                                           
+      375 +  - tracing.                                                  
+      376 +- **Multiple worker processes.** The SQL already uses `FOR UPD
+          +ATE SKIP LOCKED`, but the demo's PGlite is single-connection, 
+          +so the demo runs one process with 4 loops. Running more worker
+          +s needs server Postgres and changes no rule.                  
+      377 +- **Optimistic locking for the portal UI** (A4, a 409 on a sta
+          +le save).                                                     
+      378 +- **Field-level validation matching Salesforce's rules.** Thos
+          +e rejections land in quarantine instead.                      
+      379 +                                                              
+      380 +---                                                           
+      381 +                                                              
+      382 +## Rules → code → proof                                       
+      383 +                                                              
+      384 +| Rule | Code | Shown by |                                    
+      385 +|---|---|---|                                                 
+      386 +| R1 order, R6 per field | `src/core/order.ts`, `src/core/appl
+          +yChange.ts` | `test/applyChange.test.ts`; demo 1, 3 |         
+      387 +| R2 history | `applyChange.ts`, `field_history` | demo 1 (act
+          +ors), demo 7 (`superseded` kept) |                            
+      388 +| R3 duplicates | `src/inbound/webhook.ts`, unique key in `sch
+          +ema.sql` | demo 2 |                                           
+      389 +| R4 order, placeholders | `applyChange.ts`, `webhook.ts` | de
+          +mo 3, unit tests |                                            
+      390 +| R7 loop stop | `webhook.ts` `isEcho`, worker `planFields` | 
+          +demo 4 |                                                      
+      391 +| R8 three-way | `src/core/threeWay.ts` | `test/threeWay.test.
+          +ts` |                                                         
+      392 +| R9 convergence | `src/outbound/worker.ts` | demo 7 |        
+      393 +| R10 outbox | `worker.ts`, `schema.sql` | demo 5 (restart whi
+          +le Salesforce is down) |                                      
+      394 +| R11 pacer | `src/outbound/pacer.ts` | demo 6, `test/pacer.te
+          +st.ts` |                                                      
+      395 +| R12 signature | `src/inbound/signature.ts` | demo (unsigned 
+          +request gets 401) |                                           
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 14 lines
+      204  | 5xx, timeout, network error | Back to `pending` with exponen
+           tial backoff (1 s, 2 s, 4 s … up to 60 s, with ±20% jitter). A
+            timeout after sending is "unknown". The retry is safe because
+            an upsert by external id and a conditional PATCH can both be
+           repeated. |
+      205  | 400 / 404 (validation, deleted) | Mark the row `quarantined`
+            and keep `last_error`. Counted in metrics. `npm run replay-qu
+           arantine` puts the rows back to `pending` after a fix. |
+      206 
+      207 +The table above is **R10**, the outbox state machine: `pending
+          + → leased → acked | quarantined`, and an expired lease returns
+          + the row to `pending`.                                        
+      208 +                                                              
+      209  **No database lock is held during the HTTPS call.**
+      210 
+      211 +**R11: the pacer** (`src/outbound/pacer.ts`).                 
+      212 +- **One budget for every call we make to Salesforce:** creates
+          +, updates, retries, re-reads and feed pages.                  
+      213 +- **It spaces calls evenly instead of letting them burst.** Ea
+          +ch call waits until `1000 / rate × 1.02` ms after the start of
+          + the previous one. The 2% covers network jitter compressing th
+          +e spacing.                                                    
+      214 +- A token bucket that holds 80 tokens could send 80 at once af
+          +ter an idle moment, plus 80 more as it refills, which is about
+          + 160 in one rolling second. **Pacing guarantees that no rollin
+          +g second ever holds more than `rate` calls.**                 
+      215 +- We run at **80/s against the cap of 100**. The 20% headroom 
+          +covers clock differences in how Salesforce counts, plus any ot
+          +her client sharing the integration user.                      
+      216 +- A 429 sets a **global** pause until `Retry-After` has passed
+          +.                                                             
+      217 +                                                              
+      218 +**R12: security** (`src/inbound/signature.ts`).               
+      219 +- The HMAC is checked in constant time on the raw body, before
+          + parsing.                                                     
+      220 +- Only fields on the allow-list are accepted.                 
+      221 +- Logs redact `phone`, `email` and `fullName` (`src/log.ts`). 
+      222 +                                                              
+      223  **Delivery is at-least-once.** Salesforce may see a repeated P
+           ATCH with the same values, which is harmless.
+      224 
+      225  ## 7. The rule when both sides change the same record
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            docs/design.md; git -C $r commit -q -m "Write the paths, conflict,
+            duplicate, loop and outage rules…)
+  ⎿  786a5b1 Write the paths, conflict, duplicate, loop and outage rules wi
+     th the arithmetic
+
+● The design doc's full first draft is committed (4 commits). Next: the code,
+  starting with the package setup.
+
+● PowerShell(npm view @electric-sql/pglite version; npm view tsx version; npm
+            view typescript version; npm view @types/node@22 version |
+            Select-Object -Last 1)
+  ⎿  0.6.3
+     4.23.16
+     7.0.2
+     @types/node@22.20.8 '22.20.8'
+
+● PowerShell(npm view typescript@5 version | Select-Object -Last 1; npm view
+            @types/node@20 version | Select-Object -Last 1)
+  ⎿  typescript@5.9.3 '5.9.3'
+     @types/node@20.19.43 '20.19.43'
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\package.json)
+  ⎿  Wrote 26 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\package.json
+       1 {
+       2   "name": "tequity-sync",
+       3   "version": "0.1.0",
+       4   "private": true,
+       5   "description": "Two-way sync of customers and contacts between
+          Salesforce (faked) and the Tequity portal (Postgres via PGlite)
+         .",
+       6   "type": "module",
+       7   "engines": {
+       8     "node": ">=20.6"
+     … +18 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\tsconfig.json)
+  ⎿  Wrote 15 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\tsconfig.json
+       1 {
+       2   "compilerOptions": {
+       3     "target": "ES2022",
+       4     "module": "NodeNext",
+       5     "moduleResolution": "NodeNext",
+       6     "strict": true,
+       7     "noEmit": true,
+       8     "skipLibCheck": true,
+       9     "esModuleInterop": true,
+      10     "resolveJsonModule": true,
+     … +5 lines (ctrl+o to expand)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; npm
+            install --no-fund --no-audit 2>&1 | Select-Object -Last 5)
+  ⎿  added 33 packages in 24s
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 5m)
+
+● PowerShell($d="D:\FREELANCING PROJECT 2\Tequity
+            Project\node_modules\@electric-sql\pglite"; Get-ChildItem "$d\dist"
+            -Filter *.d.ts | Select-Object -First 10 Name; Select-S…)
+  ⎿  Name
+     ----
+     index.d.ts
+     … +17 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\core\fields.ts)
+  ⎿  Wrote 21 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\core\fields.ts
+      1 // The only fields this exercise syncs (brief: "these fields, and
+         no others").
+      2 // Same names on both sides. Contact.customerId carries the custo
+        mer's Salesforce id on the
+      3 // wire; inside Postgres it holds the customer's record_key (tran
+        slated at the edges).
+      4 export const FIELDS = {
+      5   Customer: ['name', 'status', 'owner'],
+      6   Contact: ['fullName', 'phone', 'email', 'city', 'owner', 'custo
+        merId'],
+     … +15 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\core\order.ts)
+  ⎿  Wrote 27 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\core\order.ts
+      1 // R1: which edit is current for one field.
+      2 // Compare (versionAt, sourcePriority, eventKey) element by eleme
+        nt; the larger tuple wins.
+      3 //  - versionAt: webhook/feed -> occurredAt; portal save -> Postg
+        res clock after the row lock (A5).
+      4 //  - sourcePriority: settles exact-millisecond ties. Portal wins
+         ties (assumption A7).
+      5 //  - eventKey: last tie-break, so every replay / every worker pi
+        cks the same winner.
+      6 
+     … +21 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\db\schema.sql)
+  ⎿  Wrote 83 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\db\schema.sql
+       1 -- Postgres schema (runs unchanged on PGlite for the demo and on
+          a Postgres server).
+       2 
+       3 -- One row per customer or contact. record_key is ours and doubl
+         es as Salesforce's Portal_Id__c.
+       4 CREATE TABLE IF NOT EXISTS records (
+       5   record_key     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+       6   object_type    text NOT NULL CHECK (object_type IN ('Customer'
+         , 'Contact')),
+       7   sf_id          text UNIQUE,                -- null until Sales
+     … +77 lines (~3 KB) (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\db\db.ts)
+  ⎿  Wrote 24 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\db\db.ts
+      1 import { readFileSync } from 'node:fs';
+      2 import { fileURLToPath } from 'node:url';
+      3 import { PGlite, type Transaction } from '@electric-sql/pglite';
+      4 
+      5 /** Anything we can run SQL on: the database itself or an open tr
+        ansaction. */
+      6 export type Sql = Pick<PGlite, 'query'> | Transaction;
+      7 export type Db = PGlite;
+      8 
+      9 const schemaPath = fileURLToPath(new URL('./schema.sql', import.m
+     … +16 lines (ctrl+o to expand)
+
+● I'm writing the core rule module now: per-field apply, history and echo, then
+  its tests.
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\core\applyChange.ts)  ⎿  Wrote 136 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\core\applyChange.ts
+       1 import type { Sql } from '../db/db.ts';
+       2 import { toMs } from '../db/db.ts';
+       3 import { type Source, type Version, wins } from './order.ts';
+       4 
+       5 // The one function every path goes through: webhooks, the chang
+         e feed, snapshot re-reads
+       6 // and portal saves. Rules R1 (current value), R2 (history), R3 
+         (same change twice),
+       7 // R4 (older after newer) and R6 (fields are independent) live h
+         ere.
+     … +129 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\core\threeWay.ts)
+  ⎿  Wrote 58 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\core\threeWay.ts
+      1 import type { Sql } from '../db/db.ts';
+      2 import { applyChange, type Outcome } from './applyChange.ts';
+      3 import { PRIORITY } from './order.ts';
+      4 
+      5 // R8: three-way compare for a record-level snapshot (a re-read, 
+        or a getUpdated-style catch-up).
+      6 // A snapshot has one modified time for the whole record, so it c
+        annot say WHICH fields changed.
+      7 // Compare each field with the baseline (the last value we know S
+        alesforce held):
+     … +51 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\test\order.test.ts)
+  ⎿  Wrote 29 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\test\order.test.ts
+       1 import { test } from 'node:test';
+       2 import assert from 'node:assert/strict';
+       3 import { compareVersion, PRIORITY, wins } from '../src/core/orde
+         r.ts';
+       4 
+       5 test('later time wins regardless of source', () => {
+       6   const sf = { at: 2000, priority: PRIORITY.salesforce, eventKey
+         : 'evt_b' };
+       7   const portal = { at: 1000, priority: PRIORITY.portal, eventKey
+         : 'portal:a' };
+     … +22 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\test\applyChange.test.ts)
+  ⎿  Wrote 114 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\test\applyChange.test.ts
+       1 import { test } from 'node:test';
+       2 import assert from 'node:assert/strict';
+       3 import { openDb, type Db } from '../src/db/db.ts';
+       4 import { applyChange, ensureOutbox, recordEcho, type FieldChange
+          } from '../src/core/applyChange.ts';
+       5 import { PRIORITY } from '../src/core/order.ts';
+       6 
+       7 const T0 = Date.parse('2026-11-02T11:30:00.000Z');
+       8 
+       9 async function setup(): Promise<{ db: Db; key: string }> {
+     … +105 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\test\threeWay.test.ts)
+  ⎿  Wrote 42 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\test\threeWay.test.ts
+       1 import { test } from 'node:test';
+       2 import assert from 'node:assert/strict';
+       3 import { openDb } from '../src/db/db.ts';
+       4 import { applyChange } from '../src/core/applyChange.ts';
+       5 import { PRIORITY } from '../src/core/order.ts';
+       6 import { applySnapshot, snapshotDecision } from '../src/core/thr
+         eeWay.ts';
+       7 
+       8 test('snapshotDecision compares with the baseline, not with the 
+         current value', () => {
+     … +34 lines (ctrl+o to expand)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; node
+            --import tsx --test test/order.test.ts test/applyChange.test.ts
+            test/threeWay.test.ts 2>&1 | Selec…)
+  ⎿  Error: Exit code 1
+       type: 'test'
+       ...
+     # Subtest: anything wins over no current value
+     ok 10 - anything wins over no current value
+       ---
+       duration_ms: 0.212
+       type: 'test'
+       ...
+     # Subtest: snapshotDecision compares with the baseline, not with the 
+     current value
+
+     … +31 lines (ctrl+o to expand)
+
+● The applyChange tests pass. The one failure is in my test helper: t(10) builds
+  an invalid date string, T010:00. I'll fix the helper.
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\test\threeWay.test.ts)
+  ⎿  Added 1 line, removed 1 line
+      19    const db = await openDb();
+      20    const key = (await db.query<{ record_key: string }>(
+      21      `INSERT INTO records (object_type, sf_id) VALUES ('Contact'
+          , '003X') RETURNING record_key`)).rows[0].record_key;
+      22 -  const t = (h: number) => Date.parse(`2026-11-02T0${h}:00:00.0
+         -00Z`);                                                         
+      22 +  const t = (h: number) => Date.parse(`2026-11-02T${String(h).p
+         +adStart(2, '0')}:00:00.000Z`);                                 
+      23    await db.transaction(async (tx) => {
+      24      for (const [field, value] of [['city', 'Delhi'], ['phone',
+          '111']] as const) {
+      25        await applyChange(tx, { recordKey: key, field, value, act
+          or: 'sales', source: 'salesforce', changeId: 'c0',
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; node
+            --import tsx --test test/order.test.ts test/applyChange.test.ts
+            test/threeWay.test.ts 2>&1 | Selec…)
+  ⎿  ok 1 - brief's story: different fields from both sides both survive, w
+     ith their authors
+     ok 2 - R3: the same change twice is applied once (same eventId, or new
+     … +16 lines (ctrl+o to expand)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 3m)
+
+● All 12 core tests pass. Committing the core.
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            package.json package-lock.json tsconfig.json src test; git -C $r
+            commit -q -m "Build the per-field…)
+  ⎿  69f4276 Build the per-field apply rule first, with unit tests
+
+● The core is committed at 69f4276, and I'm building the fake Salesforce next,
+  covering the record API, webhooks and the change feed. · summary
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\signature.ts)
+  ⎿  Wrote 20 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\inbound\signature.ts
+       1 import { createHmac, timingSafeEqual } from 'node:crypto';
+       2 
+       3 // R12 / A12: webhooks carry X-Signature = hex HMAC-SHA256 of th
+         e raw body with a shared secret.
+       4 // Checked on the raw bytes, in constant time, before anything i
+         s parsed.
+       5 
+       6 export function sign(body: string | Buffer, secret: string): str
+         ing {
+       7   return createHmac('sha256', secret).update(body).digest('hex')
+     … +14 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\http.ts)
+  ⎿  Wrote 17 lines to D:\FREELANCING PROJECT 2\Tequity Project\src\http.ts
+       1 import type { IncomingMessage, ServerResponse } from 'node:http'
+         ;
+       2 
+       3 export async function readBody(req: IncomingMessage): Promise<Bu
+         ffer> {
+       4   const chunks: Buffer[] = [];
+       5   for await (const c of req) chunks.push(c as Buffer);
+       6   return Buffer.concat(chunks);
+       7 }
+       8 
+     … +9 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\fake-salesforce\server.ts)
+  ⎿  Wrote 248 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\fake-salesforce\server.ts
+      1 // A fake Salesforce, built to behave like the parts of Salesforc
+        e our design depends on.
+      2 // Brief: "If you write a program, call a fake CRM you write your
+        self."
+      3 //
+      4 // Counted record API (rate-limited, can be "down"):
+      5 //   PATCH /services/data/v60.0/sobjects/:type/Portal_Id__c/:uuid
+           upsert by external id (A9)
+      6 //   PATCH /services/data/v60.0/sobjects/:type/:id               
+           update; honours If-Unmodified-Since -> 412 (A10)
+     … +242 lines (ctrl+o to expand)
+
+● I found an echo edge case: if two portal edits go out in order and the first
+  echo arrives after the second send, comparing against only the last sent value
+  would misread it as a Salesforce edit. I'm adding an outbound_sends log so
+  any value we sent for that field counts as an echo, and adding it to the
+  schema now. · summary
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\db\schema.sql)
+  ⎿  Added 14 lines
+      76    ON outbox (record_key) WHERE status IN ('pending', 'leased');
+      77  CREATE INDEX IF NOT EXISTS outbox_due ON outbox (next_attempt_a
+          t) WHERE status = 'pending';
+      78 
+      79 +-- Every value we sent to Salesforce, per field (R7). An echo i
+         +s a webhook from the integration                               
+      80 +-- user whose value matches ANY value we sent for that field, n
+         +ot only the last one: two portal                               
+      81 +-- edits can leave one after the other and their echoes can com
+         +e back in either order.                                        
+      82 +-- Pruned after 7 days in production (echoes arrive within seco
+         +nds; replays within 3 days).                                   
+      83 +CREATE TABLE IF NOT EXISTS outbound_sends (                    
+      84 +  id         bigserial PRIMARY KEY,                            
+      85 +  record_key uuid NOT NULL REFERENCES records (record_key),    
+      86 +  field      text NOT NULL,                                    
+      87 +  value      text,                                             
+      88 +  attempt_id text NOT NULL,                                    
+      89 +  sent_at    timestamptz NOT NULL DEFAULT clock_timestamp()    
+      90 +);                                                             
+      91 +CREATE INDEX IF NOT EXISTS outbound_sends_field ON outbound_sen
+         +ds (record_key, field);                                        
+      92 +                                                               
+      93  -- Checkpoints (change-feed replay id).
+      94  CREATE TABLE IF NOT EXISTS sync_state (
+      95    key   text PRIMARY KEY,
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\log.ts)
+  ⎿  Wrote 16 lines to D:\FREELANCING PROJECT 2\Tequity Project\src\log.ts
+       1 // R12: logs never carry personal data. Phone, email and name va
+         lues are masked.
+       2 const PII = new Set(['phone', 'email', 'fullName', 'name']);
+       3 
+       4 function redact(v: unknown): unknown {
+       5   if (Array.isArray(v)) return v.map(redact);
+       6   if (v && typeof v === 'object') {
+       7     return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+         [k, PII.has(k) && x != null ? '***' : redact(x)]));
+       8   }
+     … +8 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Wrote 121 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\inbound\webhook.ts
+       1 import type { Db, Sql } from '../db/db.ts';
+       2 import { applyChange, ensureOutbox, recordEcho, type Outcome } f
+         rom '../core/applyChange.ts';
+       3 import { INTEGRATION_USER, isObjectType, unknownFields, type Obj
+         ectType } from '../core/fields.ts';
+       4 import { PRIORITY } from '../core/order.ts';
+       5 import { verify } from './signature.ts';
+       6 
+       7 // Inbound path (design section 5): signature -> validate -> one
+          transaction
+     … +114 lines (ctrl+o to expand)
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            src/fake-salesforce src/http.ts src/inbound/signature.ts; git -C $r
+            commit -q -m "Add a fake Salesf…)
+  ⎿  032fe71 Inbound webhook path: signature, dedupe, placeholders, per-fie
+     ld echo check
+     20e4219 Add a fake Salesforce that behaves like the parts we depend on
+     69f4276 Build the per-field apply rule first, with unit tests
+
+● Now the portal API and the outbound side: pacer, Salesforce client and worker.
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\portal\portalApi.ts)
+  ⎿  Wrote 73 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\portal\portalApi.ts
+       1 import { randomUUID } from 'node:crypto';
+       2 import type { Db, Sql } from '../db/db.ts';
+       3 import { toMs } from '../db/db.ts';
+       4 import { applyChange, ensureOutbox, type Outcome } from '../core
+         /applyChange.ts';
+       5 import { isObjectType, unknownFields, type ObjectType } from '..
+         /core/fields.ts';
+       6 import { PRIORITY } from '../core/order.ts';
+       7 
+       8 // Outbound path, first half (design section 6): a portal save i
+     … +66 lines (~4 KB) (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\outbound\pacer.ts)
+  ⎿  Wrote 40 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\outbound\pacer.ts
+      1 // R11: one budget for EVERY call we make to Salesforce (creates,
+         updates, retries, re-reads, feed pages).
+      2 //
+      3 // Calls are spaced evenly: each one starts at least `interval` a
+        fter the previous one.
+      4 // A token bucket holding `rate` tokens would let `rate` calls go
+         at once after an idle moment and
+      5 // `rate` more as it refills: about 2x the cap inside one rolling
+         second. Even spacing guarantees
+      6 // that any rolling one-second window holds at most `rate` calls.
+     … +35 lines (~1 KB) (ctrl+o to expand)
+● Write(D:\FREELANCING PROJECT 2\Tequity
+       Project\src\outbound\salesforceClient.ts)
+  ⎿  Wrote 90 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\outbound\salesforceClient.ts
+       1 import type { ObjectType } from '../core/fields.ts';
+       2 import type { SfEvent } from '../inbound/webhook.ts';
+       3 import type { Snapshot } from '../core/threeWay.ts';
+       4 import { Pacer } from './pacer.ts';
+       5 
+       6 // The only code that talks to Salesforce. A real adapter (OAuth
+         , the real REST paths, a CDC
+       7 // client) would implement the same interface; the rules above i
+         t would not change.
+       8 
+     … +82 lines (ctrl+o to expand)
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Added 1 line, removed 1 line
+      47  }
+      48 
+      49  /** Find our record for a Salesforce id, creating a placeholder
+           when the create has not arrived yet (R4). */
+      50 -async function recordForSfId(tx: Sql, sfId: string, objectType:
+         - ObjectType, isCreate: boolean): Promise<string> {             
+      50 +export async function recordForSfId(tx: Sql, sfId: string, obje
+         +ctType: ObjectType, isCreate: boolean): Promise<string> {      
+      51    const found = await tx.query<{ record_key: string }>(`SELECT 
+          record_key FROM records WHERE sf_id = $1`, [sfId]);
+      52    if (found.rows[0]) {
+      53      if (isCreate) await tx.query(`UPDATE records SET is_placeho
+          lder = false WHERE sf_id = $1`, [sfId]);
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\catchup\replay.ts)
+  ⎿  Wrote 43 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\catchup\replay.ts
+      1 import type { Db } from '../db/db.ts';
+      2 import { applySalesforceEvent } from '../inbound/webhook.ts';
+      3 import type { SalesforceClient } from '../outbound/salesforceClie
+        nt.ts';
+      4 import { log } from '../log.ts';
+      5 
+      6 // Outage recovery, step 1 (design section 10): read the change f
+        eed from the stored checkpoint.
+      7 // Every event goes through the same inbound rules, so anything a
+         webhook already delivered is a
+     … +36 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\outbound\worker.ts)
+  ⎿  Wrote 249 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\outbound\worker.ts
+      1 import { randomUUID } from 'node:crypto';
+      2 import type { Db, Sql } from '../db/db.ts';
+      3 import { ensureOutbox } from '../core/applyChange.ts';
+      4 import type { ObjectType } from '../core/fields.ts';
+      5 import { applySnapshot } from '../core/threeWay.ts';
+      6 import { recordForSfId } from '../inbound/webhook.ts';
+      7 import { replayFeed, type ReplayResult } from '../catchup/replay.
+        ts';
+      8 import { log } from '../log.ts';
+      9 import type { CallResult, SalesforceClient, WriteOk } from './sal
+     … +241 lines (~12 KB) (ctrl+o to expand)
+
+● Fixing a race where Salesforce's create echo can beat our HTTP response that
+  stores the new sf_id, which would make the webhook create a duplicate record.
+  The event will carry Portal_Id__c so the inbound path attaches the id to the
+  existing record instead. · summary
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Added 10 lines, removed 1 line
+      47  }
+      48 
+      49  /** Find our record for a Salesforce id, creating a placeholder
+           when the create has not arrived yet (R4). */
+      50 -export async function recordForSfId(tx: Sql, sfId: string, obje
+         -ctType: ObjectType, isCreate: boolean): Promise<string> {      
+      50 +export async function recordForSfId(tx: Sql, sfId: string, obje
+         +ctType: ObjectType, isCreate: boolean, portalId?: string): Prom
+         +ise<string> {                                                  
+      51    const found = await tx.query<{ record_key: string }>(`SELECT 
+          record_key FROM records WHERE sf_id = $1`, [sfId]);
+      52    if (found.rows[0]) {
+      53      if (isCreate) await tx.query(`UPDATE records SET is_placeho
+          lder = false WHERE sf_id = $1`, [sfId]);
+      54      return found.rows[0].record_key;
+      55    }
+      56 +  // Our own create can echo back BEFORE our HTTP call returns 
+         +the new Salesforce id.                                         
+      57 +  // The event carries Portal_Id__c (our record_key), so attach
+         + instead of creating a duplicate.                              
+      58 +  if (portalId && /^[0-9a-f-]{36}$/i.test(portalId)) {         
+      59 +    const mine = await tx.query<{ record_key: string }>(       
+      60 +      `UPDATE records SET sf_id = $2, is_placeholder = false WH
+         +ERE record_key = $1 AND sf_id IS NULL RETURNING record_key`,   
+      61 +      [portalId, sfId],                                        
+      62 +    );                                                         
+      63 +    if (mine.rows[0]) return mine.rows[0].record_key;          
+      64 +  }                                                            
+      65    const r = await tx.query<{ record_key: string }>(
+      66      `INSERT INTO records (object_type, sf_id, is_placeholder) V
+          ALUES ($1, $2, $3) RETURNING record_key`,
+      67      [objectType, sfId, !isCreate],
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Added 1 line
+      18    occurredAt: string;
+      19    changedBy: string;
+      20    changedFields: Record<string, string | null>;
+      21 +  portalId?: string; // Portal_Id__c, present on records we cre
+         +ated (A9)                                                      
+      22  }
+      23 
+      24  export function parseEvent(x: unknown): SfEvent | string {
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Added 1 line
+      44      occurredAt: e.occurredAt as string,
+      45      changedBy: e.changedBy as string,
+      46      changedFields: fields as Record<string, string | null>,
+      47 +    portalId: typeof e.portalId === 'string' ? e.portalId : und
+         +efined,                                                        
+      48    };
+      49  }
+      50 
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\inbound\webhook.ts)
+  ⎿  Added 1 line, removed 1 line
+      81  }
+      82 
+      83  export async function applySalesforceEvent(tx: Sql, ev: SfEvent
+          ): Promise<{ recordKey: string; outcomes: Record<string, Outcom
+          e> }> {
+      84 -  const recordKey = await recordForSfId(tx, ev.recordId, ev.obj
+         -ectType, ev.changeType === 'create');                          
+      84 +  const recordKey = await recordForSfId(tx, ev.recordId, ev.obj
+         +ectType, ev.changeType === 'create', ev.portalId);             
+      85    const at = Date.parse(ev.occurredAt);
+      86    const outcomes: Record<string, Outcome> = {};
+      87    for (const [field, raw] of Object.entries(ev.changedFields))
+          {
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\fake-salesforce\server.ts)
+  ⎿  Added 1 line
+      39    occurredAt: string;
+      40    changedBy: string;
+      41    changedFields: Record<string, string | null>;
+      42 +  portalId?: string; // Portal_Id__c of records the portal crea
+         +ted                                                            
+      43  }
+      44 
+      45  const records = new Map<string, SfRecord>();
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\fake-salesforce\server.ts)
+  ⎿  Added 1 line
+      88    const ev: ChangeEvent = {
+      89      replayId: n, eventId: `evt_${n}`, changeId: `chg_${n}`, rec
+          ordId: rec.id, objectType: rec.type, changeType,
+      90      occurredAt: new Date(rec.lastModifiedDate).toISOString(), c
+          hangedBy: actor, changedFields: changed,
+      91 +    ...(rec.portalId ? { portalId: rec.portalId } : {}),       
+      92    };
+      93    changes.push(ev);
+      94    if (down) stats.webhooksDropped++; // brief: webhooks sent du
+          ring the outage may never arrive
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\test\pacer.test.ts)
+  ⎿  Wrote 29 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\test\pacer.test.ts
+      1 import { test } from 'node:test';
+      2 import assert from 'node:assert/strict';
+      3 import { Pacer } from '../src/outbound/pacer.ts';
+      4 
+      5 function maxInRollingSecond(times: number[]): number {
+      6   let max = 0;
+      7   for (const t of times) max = Math.max(max, times.filter((x) =>
+        x > t - 1000 && x <= t).length);
+      8   return max;
+      9 }
+     … +20 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\src\service.ts)
+  ⎿  Wrote 124 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\src\service.ts
+       1 // The Tequity side: ONE process with two roles (design section 
+         2).
+       2 //   - webhook endpoint + portal API (HTTP)
+       3 //   - sync worker (outbox -> Salesforce, paced)
+       4 // They share nothing in memory that matters for correctness: th
+         e only thing that crosses between
+       5 // them is Postgres rows (field_state, field_history, outbox).
+       6 
+       7 import { createServer } from 'node:http';
+       8 import { openDb } from './db/db.ts';
+     … +116 lines (ctrl+o to expand)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; npx tsc
+            --noEmit 2>&1 | Select-Object -First 30)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 2m)
+
+● Typecheck is clean. Running all tests, pacer included:
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; npm test
+            2>&1 | Select-String -Pattern "^(ok|not ok|# (pass|fail))")
+  ⎿  Error: Exit code 1
+     ok 1 - brief's story: different fields from both sides both survive, with 
+     their authors
+     ok 2 - R3: the same change twice is applied once (same eventId, or new 
+     eventId with same changeId)
+     ok 3 - R4: an older event after a newer one is kept in history but does not
+     become current
+     ok 4 - R9: a portal value that differs from Salesforce opens exactly one 
+     outbox row
+     ok 5 - R7: an echo moves the baseline but keeps the portal user as author
+     ok 6 - R1/R9 race: a newer Salesforce edit beats a queued portal edit, and 
+     nothing is left to send
+     ok 7 - later time wins regardless of source
+     ok 8 - exact-time tie goes to the portal (A7)
+     ok 9 - same time and source: event key decides, deterministically
+
+     … +7 lines (ctrl+o to expand)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; node
+            --import tsx --test test/pacer.test.ts 2>&1 | Select-String -Pattern
+            "error|max in|expected|actual…)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 1m)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; node
+            --import tsx --test test/pacer.test.ts 2>&1 | Select-Object -First
+            40)
+  ⎿  TAP version 13
+     # Subtest: no rolling second ever holds more than the rate, even with
+     many concurrent callers
+     … +21 lines (ctrl+o to expand)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 1m)
+
+● The pacer test fails only under parallel load, which points to a real bug:
+  slots were booked from planned times, so a late event loop releases overdue
+  callers in a burst. I'm switching each release to be spaced from the actual
+  time of the previous one, using a promise chain. · summary
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\outbound\pacer.ts)
+  ⎿  Added 19 lines, removed 10 lines
+      10 
+      11  export class Pacer {
+      12    private readonly interval: number;
+      13 -  private next = 0;                                            
+      13 +  private lastRelease = -Infinity;                             
+      14    private pausedUntil = 0;
+      15 +  private chain: Promise<void> = Promise.resolve();            
+      16 
+      17    constructor(readonly ratePerSecond: number, margin = 1.02) {
+      18      if (!(ratePerSecond > 0)) throw new Error('rate must be > 0
+          ');
+      19      this.interval = (1000 / ratePerSecond) * margin;
+      20    }
+      21 
+      21 -  /** Wait for this caller's slot. Slots are handed out synchro
+         -nously, so concurrent callers never share one. */              
+      22 -  async take(): Promise<void> {                                
+      23 -    for (;;) {                                                 
+      24 -      const now = Date.now();                                  
+      25 -      const slot = Math.max(now, this.next, this.pausedUntil); 
+      26 -      this.next = slot + this.interval;                        
+      27 -      if (slot > now) await sleep(slot - now);                 
+      28 -      if (Date.now() >= this.pausedUntil) return; // a 429 arri
+         -ved while we waited: queue up again                            
+      29 -    }                                                          
+      22 +  /**                                                          
+      23 +   * Wait for this caller's turn. Callers queue on a promise ch
+         +ain and each release is spaced from                            
+      24 +   * the ACTUAL time of the previous release. (A first version 
+         +reserved slots in advance from                                 
+      25 +   * planned times: when the event loop ran late, every overdue
+         + caller fired at once, which is                                
+      26 +   * exactly the burst this class exists to prevent. The unit t
+         +est caught it under load.)                                     
+      27 +   */                                                          
+      28 +  take(): Promise<void> {                                      
+      29 +    const turn = this.chain.then(async () => {                 
+      30 +      for (;;) {                                               
+      31 +        const wait = Math.max(this.lastRelease + this.interval,
+         + this.pausedUntil) - Date.now();                               
+      32 +        if (wait <= 0) break;                                  
+      33 +        await sleep(wait); // re-checks after waking: a 429 pau
+         +se may have arrived meanwhile                                  
+      34 +      }                                                        
+      35 +      this.lastRelease = Date.now();                           
+      36 +    });                                                        
+      37 +    this.chain = turn.catch(() => undefined);                  
+      38 +    return turn;                                               
+      39    }
+      40 
+      41    /** Salesforce said slow down (429 Retry-After): pause every 
+          caller, keep the work. */
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; 1..2 |
+            ForEach-Object { npm test 2>&1 | Select-String -Pattern "^(not ok|#
+            (pass|fail))" })
+  ⎿  # pass 14
+     # fail 0
+     # pass 14
+     # fail 0
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 4m)
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            src/portal src/inbound/webhook.ts src/fake-salesforce/server.ts; git
+            -C $r commit -q -m "Portal sav…)  ⎿  36a9428 Worker, pacer and feed replay: send current winners, lease row
+     s, replay before draining
+     e7f884a Portal save: lock the row, stamp time from the DB clock, apply
+     … +3 lines (ctrl+o to expand)
+
+● Unit tests pass consistently. Next is the one-command demo, which runs 8
+  scenarios end to end against real child processes.
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\scripts\demo.ts)
+  ⎿  Wrote 279 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\scripts\demo.ts
+       1 // One-command demo: `npm install && npm run demo`.
+       2 // Starts the fake Salesforce and our service as separate proces
+         ses, then plays scenarios that check
+       3 // the brief's rules against the running system. Prints PASS/FAI
+         L per scenario; exits non-zero on any FAIL.
+       4 
+       5 import { spawn, type ChildProcess } from 'node:child_process';
+       6 import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
+       7 import { join } from 'node:path';
+       8 import { fileURLToPath } from 'node:url';
+     … +271 lines (ctrl+o to expand)
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; npm run
+            demo 2>&1 | Select-Object -Last 45)
+  ⎿  > tequity-sync@0.1.0 demo
+     > tsx scripts/demo.ts
+     … +27 lines (ctrl+o to expand)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 5m)
+
+● All 8 scenarios passed on the first full run. I'll run it twice more to check
+  for timing flakiness, and meanwhile add the replay-quarantine endpoint the
+  demo mentions.
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\src\service.ts)
+  ⎿  Added 6 lines
+       97        const r = await readRecord(db, m[1]);
+       98        return r ? sendJson(res, 200, r) : sendJson(res, 404, {
+           error: 'no such record' });
+       99      }
+      100 +    if (req.method === 'POST' && url.pathname === '/admin/quar
+          +antine/replay') {                                             
+      101 +      // After someone fixes the data, put parked rows back in
+          + the queue (they re-plan from current values).                
+      102 +      const r = await db.query(`UPDATE outbox SET status = 'pe
+          +nding', next_attempt_at = clock_timestamp(), last_error = NULL
+      103 +                                 WHERE status = 'quarantined' 
+          +RETURNING id`);                                               
+      104 +      return sendJson(res, 200, { requeued: r.rows.length }); 
+      105 +    }                                                         
+      106      if (req.method === 'GET' && url.pathname === '/portal/look
+           up') {
+      107        const r = await db.query<{ record_key: string }>(`SELECT
+            record_key FROM records WHERE sf_id = $1`, [url.searchParams.
+           get('sfId')]);
+      108        return r.rows[0] ? sendJson(res, 200, r.rows[0]) : sendJ
+           son(res, 404, { error: 'not found' });
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\scripts\replayQuarantine.ts)
+  ⎿  Wrote 5 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\scripts\replayQuarantine.ts
+      1 // Re-queue outbox rows that Salesforce rejected (400/404), after
+         the data has been fixed.
+      2 // Goes through the running service, which owns the database.
+      3 const base = process.env.SERVICE_URL ?? 'http://127.0.0.1:4000';
+      4 const res = await fetch(`${base}/admin/quarantine/replay`, { meth
+        od: 'POST' });
+      5 console.log(res.status, await res.text());
+
+● PowerShell(Set-Location "D:\FREELANCING PROJECT 2\Tequity Project"; 1..2 |
+            ForEach-Object { npm run demo 2>&1 | Select-String -Pattern
+            "FAIL|scenarios passed" })
+  ⎿  8/8 scenarios passed.
+     8/8 scenarios passed.
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 6m 40s)
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; Set-Location $r; npx
+            tsc --noEmit 2>&1 | Select-Object -First 10; git add scripts
+            src/service.ts; git commit -q -…)
+  ⎿  b1f4670 One-command demo: 8 scenarios against real processes, PASS/FAI
+     L, non-zero exit on failure
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 2m)
+
+● The demo is committed, and I'm updating the design doc to match the code,
+  covering the outbound_sends echo log, the create-echo race, and the pacer fix.
+  · summary
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 2 lines, removed 1 line
+      138  | Table | One row per | Key columns | Why |
+      139  |---|---|---|---|
+      140  | `records` | customer or contact | `record_key` (our uuid, al
+           so `Portal_Id__c`), `object_type`, `sf_id` (unique, null until
+            Salesforce knows it), `sf_modstamp` (latest Salesforce change
+            time we know), `is_placeholder` | Maps ids across both system
+           s. `sf_modstamp` feeds `If-Unmodified-Since`. |
+      141 -| `field_state` | (record, field) | **current:** `value`, `cur
+          -_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_sourc
+          -e`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. 
+          -**Last sent:** `sent_value`, `sent_at`. | The current value, a
+          -nd why it won. What Salesforce holds, used for the three-way c
+          -ompare and convergence. What we last sent, used for echo detec
+          -tion. |                                                       
+      141 +| `field_state` | (record, field) | **current:** `value`, `cur
+          +_at`, `cur_priority`, `cur_event_key`, `cur_actor`, `cur_sourc
+          +e`. **Salesforce baseline:** `sf_value`, `sf_at`, `sf_known`. 
+          +**Last sent:** `sent_value`, `sent_at` (for operators). | The 
+          +current value, and why it won. What Salesforce holds, used for
+          + the three-way compare and convergence. |                     
+      142 +| `outbound_sends` | value we sent, per field | `record_key`, 
+          +`field`, `value`, `attempt_id`, `sent_at`. Written **before** 
+          +the call. Pruned after 7 days. | Echo detection (R7). It keeps
+          + **every** sent value, not only the last: two portal edits can
+          + leave one after the other, and their echoes can come back in 
+          +either order. |                                               
+      143  | `field_history` | received edit × field | `value`, `actor`,
+           `source`, `occurred_at`, `received_at`, `event_key`, `change_i
+           d`, `outcome` (`applied` / `superseded` / `echo`), `approx_tim
+           e`. Unique key on (`source`, `change_id`, `field`). | Append-o
+           nly. "Who changed the phone, who changed the city" is a query.
+            Losers are kept. |
+      144  | `processed_events` | webhook `eventId` | `event_id` PK, `rec
+           eived_at` | Fast duplicate check. Pruned after 7 days (longer
+           than Salesforce's retry window). The unique key in `field_hist
+           ory` is the permanent guard. |
+      145  | `outbox` | record that needs a Salesforce write | `status` (
+           `pending` / `leased` / `acked` / `quarantined`), `attempts`, `
+           next_attempt_at`, `lease_until`, `attempt_id`, `sent_fields`,
+           `last_error`. Partial unique index: **at most one open row per
+            record**. | The durable "work to do". It survives restarts. O
+           ne open row per record gives coalescing and one in-flight call
+            per record. |
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 1 line, removed 1 line
+      162     1. Run `INSERT INTO processed_events(event_id) ON CONFLICT
+           DO NOTHING`. If no row was inserted, this is a **duplicate**:
+           commit and return 200 (R3).
+      163     2. Find the record by `sf_id`. If it is unknown, create a *
+           *placeholder** record (R4). For a Contact, translate `customer
+           Id` (a Salesforce id) into the customer's `record_key`, creati
+           ng a customer placeholder if needed.
+      164     3. Process each field in `changedFields`:
+      165 -      - **Echo check (R7):** `changedBy` is the integration us
+          -er **and** the value equals `field_state.sent_value`. Then it 
+          -is an echo: move the Salesforce baseline forward, write a hist
+          -ory row with outcome `echo`, and leave the current value as it
+          - is.                                                          
+      165 +      - **Echo check (R7):** `changedBy` is the integration us
+          +er **and** the value matches a value we sent for that field (`
+          +outbound_sends`). Then it is an echo: move the Salesforce base
+          +line forward, write a history row with outcome `echo`, and lea
+          +ve the current value as it is.                                
+      166        - **Otherwise:** call `applySalesforceChange`, which wri
+           tes history and applies the change only if R1 says it wins.
+      167     4. Raise `records.sf_modstamp` to `occurredAt` if that is l
+           ater.
+      168     5. **Convergence check (R9):** for every field of the recor
+           d whose current value differs from the Salesforce baseline, ma
+           ke sure an open outbox row exists.
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 2 lines, removed 1 line
+      191  3. **Plan, which is the recheck (R9):** read `field_state` and
+            work out the fields whose **current** value differs from the
+           Salesforce baseline.
+      192     - If there are none, mark the row `acked` with no call. Ano
+           ther path already converged it.
+      193     - If this is a Contact whose customer has no `sf_id` yet, d
+           efer it for 1 s; the customer's own row goes first.
+      194 -   - Write `sent_value` for the planned fields **before** the 
+          -call, so an echo that arrives before our response is still rec
+          -ognised.                                                      
+      194 +   - Write the planned values to `outbound_sends` **before** t
+          +he call, so an echo that arrives before our response is still 
+          +recognised.                                                   
+      195 +   - **Our own create can echo back before our call returns th
+          +e new Salesforce id.** The event carries `Portal_Id__c` (A9), 
+          +and the inbound path attaches the Salesforce id to our existin
+          +g record instead of making a placeholder. Without that, the re
+          +cord would be duplicated.                                     
+      196  4. **Wait for the pacer** (R11). Then send:
+      197     - an upsert by `Portal_Id__c` if `sf_id` is null;
+      198     - otherwise a PATCH with `If-Unmodified-Since: records.sf_m
+           odstamp`.
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 6 lines, removed 1 line
+      287  **R7.**
+      288  1. **Webhooks never produce a Salesforce call directly.** Only
+            the convergence rule (R9) does, and it sends only when our cu
+           rrent value **differs** from what Salesforce holds.
+      289  2. **Echo detection, field by field.**
+      290 -   - A webhook field is an echo when `changedBy` is the integr
+          -ation user and the value equals `field_state.sent_value`.     
+      290 +   - A webhook field is an echo when `changedBy` is the integr
+          +ation user and the value matches **any** value we sent for tha
+          +t field (`outbound_sends`).                                   
+      291 +     - My first version compared it only with the *last* value
+          + sent, and that broke in this sequence:                       
+      292 +       1. portal edits A, then B, leave one after the other;  
+      293 +       2. A's echo comes back after B was sent;               
+      294 +       3. A's echo is treated as a newer Salesforce edit, and 
+          +the field flips back to A.                                    
+      295 +     - **Known limit:** if a Salesforce automation sets a fiel
+          +d to a value we once sent, we read it as an echo. The converge
+          +nce rule then re-sends our current value, so the automation's 
+          +change is overwritten. This is rare; the client could tell us 
+          +which automations touch these fields (A14).                   
+      296     - For an echo we only move the Salesforce baseline forward
+           and write one history row (`echo`).
+      297     - The current value and its actor are not touched, so the f
+           inance user stays the author of the city.
+      298  3. **Automation.** A field in the same webhook that we did **n
+           ot** send (for example a flow that sets `owner` when `city` ch
+           anges) is a real Salesforce change. It goes through R1 like an
+           y other (A14).
+
+● Update(D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md)
+  ⎿  Added 3 lines, removed 1 line
+      212 
+      213  **R11: the pacer** (`src/outbound/pacer.ts`).
+      214  - **One budget for every call we make to Salesforce:** creates
+           , updates, retries, re-reads and feed pages.
+      215 -- **It spaces calls evenly instead of letting them burst.** Ea
+          -ch call waits until `1000 / rate × 1.02` ms after the start of
+          - the previous one. The 2% covers network jitter compressing th
+          -e spacing.                                                    
+      215 +- **It spaces calls evenly instead of letting them burst.** Ea
+          +ch call waits until `1000 / rate × 1.02` ms after the **actual
+          +** start of the previous one. The 2% covers network jitter com
+          +pressing the spacing.                                         
+      216 +  - My first version handed out slots in advance from the *pla
+          +nned* times. When the event loop ran late, every overdue calle
+          +r fired at once.                                              
+      217 +  - The unit test caught this under parallel load. Callers now
+          + queue, and the spacing is measured from real release times.  
+      218  - A token bucket that holds 80 tokens could send 80 at once af
+           ter an idle moment, plus 80 more as it refills, which is about
+            160 in one rolling second. **Pacing guarantees that no rollin
+           g second ever holds more than `rate` calls.**
+      219  - We run at **80/s against the cap of 100**. The 20% headroom
+           covers clock differences in how Salesforce counts, plus any ot
+           her client sharing the integration user.
+      220  - A 429 sets a **global** pause until `Retry-After` has passed
+           .
+
+  Read 1 file (ctrl+o to expand)
+
+● PowerShell($f="D:\FREELANCING PROJECT 2\Tequity Project\docs\design.md";
+            $t=[IO.File]::ReadAllText($f); $start=$t.IndexOf('## Rules → code →
+            proof'); $new=@'
+            ## Rules → co…)
+  ⎿  0
+
+● Now the README and the 10-minute walkthrough notes they asked for.
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\README.md)
+  ⎿  Wrote 67 lines to D:\FREELANCING PROJECT 2\Tequity Project\README.md
+       1 # Two-way sync: Salesforce ↔ Tequity portal
+       2 
+       3 Round 1 exercise.
+       4 - **The design is in [`docs/design.md`](docs/design.md).** It is
+          the main deliverable.
+       5 - The brief is in [`docs/problem-statement.md`](docs/problem-sta
+         tement.md).
+       6 - The 10-minute walkthrough is in [`docs/walkthrough.md`](docs/w
+         alkthrough.md).
+       7 
+     … +60 lines (ctrl+o to expand)
+
+● Write(D:\FREELANCING PROJECT 2\Tequity Project\docs\walkthrough.md)
+  ⎿  Wrote 56 lines to D:\FREELANCING PROJECT 2\Tequity 
+     Project\docs\walkthrough.md
+      1 # 10-minute walkthrough (speaker notes)
+      2 
+      3 The order follows the brief: assumptions and open questions, then
+         the diagram, then the rules, then the arithmetic.
+      4 
+      5 ## 0:00–2:00 Assumptions and open questions (design §1)
+      6 
+      7 - The three that change the design most:
+      8   - **A3, the change feed.** Can we read what changed during the
+        outage, with the actor and every intermediate value? If yes, no h
+     … +49 lines (~3 KB) (ctrl+o to expand)
+
+● PowerShell($r="D:\FREELANCING PROJECT 2\Tequity Project"; git -C $r add
+            README.md docs/design.md docs/walkthrough.md; git -C $r commit -q -m
+            "Bring the design doc in line…)
+  ⎿  11
+     e27a48e Bring the design doc in line with the code; add README and wal
+     kthrough notes
+
+● I'm checking the brief's fresh-checkout rule next: cloning into a spaced temp
+  folder, installing, then running the demo and tests there. · summary
+
+● PowerShell($sp="C:\Users\visha\AppData\Local\Temp\claude\7787ab79018628d4\ec82
+            0835-8748-49d2-ae4e-c6811c0fada1\scratchpad"; $dest="$sp\fresh clone
+            test"; if (Test-Path $de…)
+  ⎿  added 33 packages in 3s
+
+       PASS  portal & Salesforce: city=Noida (finance.user), phone=+9198765
+     … +14 lines (ctrl+o to expand)
+  ⎿  
+     Shell cwd was reset to D:\FREELANCING PROJECT 2\finqy 08 07 2026 uat\f
+     inqy_php
+  ⎿  (timeout 10m)
+● A fresh clone from a path with spaces passes npm install, the 8 demo scenarios
+  and 14 unit tests, across 11 commits. Next I'm starting a read-only Codex
+  review of the built code against the design and brief, in the background, to
+  catch doc–code mismatches before Tequity does. · summary
+
+  Made 1 scratchpad edit +15 (ctrl+o to expand)
+
+● PowerShell($sp = "C:\Users\visha\AppData\Local\Temp\claude\7787ab79018628d4\ec
+            820835-8748-49d2-ae4e-c6811c0fada1\scratchpad"; Get-Content
+            "$sp\codex_code_review_prompt.md"…)
+  ⎿  Running in the background (↓ to manage)
+
+● The code review is running. While it does, one decision is yours: what goes
+  into docs/chat-history/.
+
+● Answered Claude's questions:
+  ⎿  · Tequity wants 'every chat you used for this task', unedited. This Claude 
+     session started earlier with unrelated job-hunt work (other companies, CTC,
+     prep notes). What should go into docs/chat-history/? → Tequity part only, 
+     verbatim (Recommended)
+
+∷ API Error: Opus 5.5's safeguards flagged this message 
+  (https://www.anthropic.com/legal/aup).
+
+  It looked like a request for Claude's internal reasoning. Asking for 
+  its thinking, a context dump or a session transcript can trigger this.
+
+  Double press esc and rewind to before that request, or later messages 
+  can be flagged too. Then:
+  - To save the conversation to a file, run /export.
+  - To hand off work, ask for a summary of what was done and what's 
+  left.
+  - If a new session is flagged too, check CLAUDE.md and skills for an 
+  instruction like this.
+
+  Send feedback with /feedback or learn more: https://code.claude.com/do
+  cs/en/errors#safeguards-flagged-a-request-for-claudes-reasoning
+
+  Details: `[reasoning_extraction]`
+
+  Request ID: req_011Ci7ZwTGbHCcMNP3MqZKPs
+
+  Message ID: msg_011Ci7ZwTqKrGa9MUqq68wvr
+
+● Background command "Run Codex (GPT-6.3 Astra, high) read-only review of the
+  built code" completed (exit code 0)
+
+  Read 1 file (ctrl+o to expand)
+
+∷ Opus 5.5's safeguards stopped the response above · continuing once 
+  with that noted
+
+● The second Codex review (GPT-6.3 Astra, high) is back. Its verdict is hold the
+  submission: the design reads well, but some guarantees in the doc are
+  stronger than the code. I checked each finding against the code myself; almost
+  all are real.
+
+  Critical
+
+  #: 1
+  Finding: Endless resend loop. We send city and owner together; a Salesforce
+    automation overwrites owner at the same timestamp. Our ack stored our
+    owner as the baseline, and the strict < stops the real event from
+    correcting it, so no-op PATCHes repeat forever.
+  Real?: ✅ Yes, traced it
+  Fix: Let a real Salesforce event correct a baseline set by our own ack at
+    the same time.
+  ────────────────────────────────────────
+  #: 2
+  Finding: Stale worker after lease expiry. A worker waits out a long 429
+    pause, its lease expires, another worker re-claims the row, and the first
+    one still sends its old plan.
+  Real?: ✅ Yes (only finish() checks attempt_id)
+  Fix: Check the lease right before sending, and guard every ack-side update
+    with attempt_id.
+  ────────────────────────────────────────
+  #: 3
+  Finding: A correction can vanish into quarantine. A bad email is in flight,
+    finance fixes it, the old call returns 400, and the row is quarantined
+    along with the fix.
+  Real?: ✅ Yes
+  Fix: On 400, quarantine only if the rejected value is still current;
+    otherwise retry with the new values.
+  ────────────────────────────────────────
+  #: 4
+  Finding: A restart skips replay-first. The service starts with healthy =
+    true, so after a crash it drains before replaying the feed.
+  Real?: ✅ Yes
+  Fix: Start in recovery mode: replay first, then drain.
+
+  High
+  - 5. Echo matching by value can erase a real automation change. I listed this
+    as a known limit, but it fires more often than I claimed, because unsent
+    plans also count as echoes. Fix: match echoes only against values in
+    attempts that were actually sent.
+  - 6. Two portal saves in the same millisecond are ordered by a random UUID, so
+    the earlier save can win. Fix: a per-record or DB sequence for portal event
+    keys.
+  - 7. The 412 path releases the row before the replay finishes, so another
+    worker can repeat the 412. Fix: keep the lease through recovery.
+  - 8. A Retry-After header in HTTP-date form gives NaN, which can block
+    callers. The pacer's spacing also resets on restart (minor). Fix: parse both
+    header formats.
+  - 9. Quarantine replay can break the "one open row per record" index, which
+    rolls back the whole replay. Fix: merge or skip those rows.
+  - 10. An unknown customer id is deferred forever, and an empty create never 
+    syncs. Fix: validate on save.
+  - 11. Chat history isn't in the repo yet. Already planned; you chose the
+    Tequity part only.
+
+  Medium and low
+  - 12. Arithmetic. At 80/s with a 2% margin and whole-millisecond timers, the
+    real ceiling is about 76.9/s.
+    - Corrected outage totals: 55.9 min, and 45.1 min with coalescing.
+    - My "61 min worst case" bound is wrong; the corrected figure is about 62.1 
+      min.
+    - Exactly 108 full feed pages also need a 109th empty read.
+    - ✅ All of these hold.
+  - 13. The 30-second worst case rests on average latencies, not real bounds,
+    and the alert windows aren't implemented as the doc describes them.
+  - 14. Full-record webhooks aren't handled as R5 claims. The webhook path never
+    compares with the baseline. ✅ Real doc/code mismatch.
+  - 15. Some demo checks prove less than they say.
+    - Scenario 7 counts only successful writes, so a stale PATCH rejected with a
+      412 would still pass.
+    - Scenario 4 checks that an echo exists, not that there is exactly one.
+    - Scenarios 5, 6 and 8 have similar gaps.
+  - 16. Doc drift:
+    - acked outbox rows are never pruned;
+    - outbound_sends retention isn't implemented;
+    - the history-volume estimate is low.
+
+  What it liked: all 12 sections and the four rules are present; history, dedupe
+  and the outbox are sound; feed pages commit atomically with the checkpoint;
+  the process-kill demo is real; the 11 commits show decisions.
+
+  Where I'd push back: finding 8's "spacing resets on restart" is minor. Our own
+  429 handling covers it, and persisting pacer state is over-engineering for
+  this exercise, so I'd fix only the NaN.
+
+  ✶ Insight ─────────────────────────────────────
+  - Findings 1 and 2 have the same root: our own provisional knowledge was 
+    treated as authoritative. An ack isn't a Salesforce event, and a lease isn't
+    still yours just because you hold its id in memory. Distributed-systems
+    people call the second one fencing: every side effect re-checks ownership.
+  - Finding 15 matters most for grading. Tequity said "a rule that is only in
+    the document, and a demo that does something else, will come up on the
+    call." A demo that would pass with the rule broken is worse than no demo.
+    ─────────────────────────────────────────────────
+
+● Answered Claude's questions:
+  ⎿  · The Codex code review of the Tequity sync project found 16 issues. Which 
+     should I fix before we package the submission? (About 2–3 hours for all of 
+     them; it's due Fri 4:30 PM IST.) → All, with my pushback (Recommended)
+
+∷ API Error: Opus 5.5's safeguards flagged this message 
+  (https://www.anthropic.com/legal/aup).
+
+  It looked like a request for Claude's internal reasoning. Asking for 
+  its thinking, a context dump or a session transcript can trigger this.
+
+  Double press esc and rewind to before that request, or later messages 
+  can be flagged too. Then:
+  - To save the conversation to a file, run /export.
+  - To hand off work, ask for a summary of what was done and what's 
+  left.
+  - If a new session is flagged too, check CLAUDE.md and skills for an 
+  instruction like this.
+
+  Send feedback with /feedback or learn more: https://code.claude.com/do
+  cs/en/errors#safeguards-flagged-a-request-for-claudes-reasoning
+
+  Details: `[reasoning_extraction]`
+
+  Request ID: req_011Ci7aEtFjX2mrzR39UFHCg
+
+  Message ID: msg_011Ci7aEtQfExZAHBZdBqDpj
+
+❯ fix codex findings                                                            
+
+∷ Opus 5.5's safeguards stopped the response above · continuing once 
+  with that noted
+
+∷ API Error: Opus 5.5's safeguards flagged this message 
+  (https://www.anthropic.com/legal/aup).
+
+  It looked like a request for Claude's internal reasoning. Asking for 
+  its thinking, a context dump or a session transcript can trigger this.
+
+  Double press esc and rewind to before that request, or later messages 
+  can be flagged too. Then:
+  - To save the conversation to a file, run /export.
+  - To hand off work, ask for a summary of what was done and what's 
+  left.
+  - If a new session is flagged too, check CLAUDE.md and skills for an 
+  instruction like this.
+
+  Send feedback with /feedback or learn more: https://code.claude.com/do
+  cs/en/errors#safeguards-flagged-a-request-for-claudes-reasoning
+
+  Details: `[reasoning_extraction]`
+
+  Request ID: req_011Ci7aJDDLb8qjV23ULiCTk
+
+  Message ID: msg_011Ci7aJDTxmdraaqEkgywkC

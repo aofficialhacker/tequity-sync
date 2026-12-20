@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Chat history is kept byte-for-byte as exported: no line-ending conversion.
+docs/chat-history/** -text
